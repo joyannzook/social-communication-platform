@@ -1,0 +1,2 @@
+-- TODO: Paste the existing build migration here only after schema-impact review.
+-- Do not apply this migration to production until reconciled with the existing Supabase schema.
