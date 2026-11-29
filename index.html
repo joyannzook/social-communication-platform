@@ -1,1 +1,17 @@
-<!-- TODO: Paste the current build's public landing page HTML here. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Social Media Automation</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/auth.css" />
+  <script type="module" src="js/supabase-client.js"></script>
+  <script type="module">
+    import { getSession } from './js/supabase-client.js';
+    const s = await getSession();
+    window.location.replace(s ? '/dashboard.html' : '/login.html');
+  </script>
+</head>
+<body><p class="center">Loading…</p></body>
+</html>
