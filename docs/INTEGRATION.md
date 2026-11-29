@@ -1,10 +1,13 @@
 # Activepieces Integration
 
 ## Inbound — SM-00C
+
 Endpoint: `{{SM_00C_WEBHOOK_URL}}`
+
 Auth: `X-Webhook-Secret: {{SM_00C_WEBHOOK_SECRET}}`
 
 Envelope produced by `website-inbound`:
+
 ```json
 {
   "schema_version": "1.0",
@@ -22,18 +25,19 @@ Envelope produced by `website-inbound`:
   "message": { "text": "...", "format": "text" },
   "received_at": "<ISO>"
 }
+```
 
+## Outbound — SM-00C-OUT
 
-# Outbound — SM-00C-OUT
+Endpoint: `https://<project>.supabase.co/functions/v1/website-outbound`
 
-Endpoint: https://<project>.supabase.co/functions/v1/website-outbound
-Auth: X-Outbound-Secret: {{SM_00C_OUTBOUND_SECRET}}
+Auth: `X-Outbound-Secret: {{SM_00C_OUTBOUND_SECRET}}`
 
 Two accepted event shapes:
 
-## Message delivery
+### Message delivery
 
-
+```json
 {
   "event_type": "MESSAGE",
   "request_id": "<uuid>",
@@ -42,34 +46,36 @@ Two accepted event shapes:
   "sender_type": "assistant",
   "message": { "text": "...", "format": "text" }
 }
+```
 
+### Status update
 
+The `status` value may be `processing`, `awaiting_clarification`,
+`completed`, or `failed`.
 
-## Status update
-
-
+```json
 {
   "event_type": "STATUS_UPDATE",
   "request_id": "<uuid>",
   "route_id": "website:<uuid>",
-  "status": "processing" | "awaiting_clarification" | "completed" | "failed"
+  "status": "processing"
 }
+```
 
 Multiple events may be combined in a single payload.
 
-# Rules
+## Rules
 
-· The website never calls SM-00 directly.
-· The website never constructs SM-01 payloads.
-· The route registry is authoritative — the outbound function rejects
+- The website never calls SM-00 directly.
+- The website never constructs SM-01 payloads.
+- The route registry is authoritative — the outbound function rejects
   envelopes whose requester_id does not match the conversation owner.
-· System and assistant messages are stored with sender_type in
-  {assistant, system} and are not re-forwarded to SM-00C.
-
+- System and assistant messages are stored with sender_type in
+  `{assistant, system}` and are not re-forwarded to SM-00C.
 
 ---
 
-## 9. Handover Notes
+## Handover Notes
 
 ### Status per feature
 
@@ -89,6 +95,7 @@ Multiple events may be combined in a single payload.
 `⏳` = awaiting real Supabase project URL, Activepieces SM-00C flows, and approval to test against production.
 
 ### Awaiting external configuration
+
 1. `{{SUPABASE_PROJECT_URL}}`, `{{SUPABASE_PUBLIC_ANON_KEY}}` and project ID.
 2. `{{SM_00C_WEBHOOK_URL}}` + webhook secret after SM-00C flow is created.
 3. `{{SM_00C_OUTBOUND_SECRET}}` shared with the Activepieces outbound flow.
@@ -99,6 +106,7 @@ Multiple events may be combined in a single payload.
 6. Deployment domain (`{{WEBSITE_BASE_URL}}`) + Supabase Auth redirect URLs.
 
 ### Known limitations / extension points
+
 - **Attachment support**: composer is text-only in this build (spec marks
   attachments as optional). Adding them requires a Supabase Storage bucket
   + `message_format` extension + composer UI.
@@ -110,6 +118,7 @@ Multiple events may be combined in a single payload.
 - **`sm_website_routes` reconciliation**: see `docs/DATABASE.md`.
 
 ### Deployment instructions
+
 1. Create Supabase project; run `supabase db push`.
 2. `supabase secrets set SM_00C_WEBHOOK_URL=... SM_00C_WEBHOOK_SECRET=... SM_00C_OUTBOUND_SECRET=...`
 3. `supabase functions deploy website-inbound website-outbound --no-verify-jwt`
@@ -143,8 +152,9 @@ Multiple events may be combined in a single payload.
   in both edge functions, verified explicitly before any insert/update.
 - **Session expiry** — `callEdge()` and `requireSession()` redirect to login
   on 401/missing session.
-- **Secrets stay server-side** — the browser never sees `SM_00C_WEBHOOK_SECRET`
-  or `SM_00C_OUTBOUND_SECRET`; they live only in Supabase secrets.
+- **Secrets stay server-side** — the browser never sees
+  `SM_00C_WEBHOOK_SECRET` or `SM_00C_OUTBOUND_SECRET`; they live only in
+  Supabase secrets.
 - **Safe rendering** — all message rendering uses `textContent` via `el()`;
   no `innerHTML` for user content.
 - **Double submit prevention** — Send is disabled during submission; edge
