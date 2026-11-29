@@ -1,1 +1,42 @@
-<!-- TODO: Paste the current build's registration page HTML here. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Create account — Social Media Automation</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/auth.css" />
+  <link rel="stylesheet" href="css/responsive.css" />
+</head>
+<body class="auth-body">
+  <main class="auth-card" role="main">
+    <h1 class="auth-title">Create your account</h1>
+    <p class="auth-subtitle">Start communicating with the automation system.</p>
+    <form id="register-form" novalidate>
+      <label class="field">
+        <span>Display name</span>
+        <input type="text" name="display_name" autocomplete="name" required minlength="2" maxlength="80" />
+      </label>
+      <label class="field">
+        <span>Email</span>
+        <input type="email" name="email" autocomplete="email" required />
+      </label>
+      <label class="field">
+        <span>Password</span>
+        <input type="password" name="password" autocomplete="new-password" required minlength="8" />
+      </label>
+      <label class="field">
+        <span>Confirm password</span>
+        <input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" />
+      </label>
+      <div id="register-error" class="form-error" hidden></div>
+      <div id="register-info" class="form-info" hidden></div>
+      <button class="btn btn-primary btn-block" type="submit" id="register-btn">Create account</button>
+    </form>
+    <div class="auth-links">
+      <a href="login.html">Already have an account? Sign in</a>
+    </div>
+  </main>
+  <script type="module" src="js/auth.js"></script>
+</body>
+</html>
