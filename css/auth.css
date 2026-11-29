@@ -1,1 +1,18 @@
-/* TODO: Paste the current build's authentication styles here. */
+.auth-body { display: grid; place-items: center; min-height: 100dvh; background: linear-gradient(135deg, #eef2ff, #f7f8fa); }
+.auth-card {
+  width: 100%; max-width: 400px; background: var(--surface);
+  padding: 32px; border-radius: var(--radius-lg); box-shadow: var(--shadow-lg);
+  margin: 20px;
+}
+.auth-title { margin: 0 0 6px; font-size: 22px; }
+.auth-subtitle { margin: 0 0 22px; color: var(--text-muted); font-size: 14px; }
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.field span { font-size: 13px; font-weight: 600; }
+.field input {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 10px 12px; font-size: 14.5px; background: var(--bg);
+}
+.field input:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
+.form-error { background: var(--danger-soft); color: var(--danger); padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 12px; }
+.form-info { background: var(--primary-soft); color: var(--primary); padding: 8px 12px; border-radius: var(--radius-sm); font-size: 13px; margin-bottom: 12px; }
+.auth-links { display: flex; justify-content: space-between; margin-top: 16px; font-size: 13px; flex-wrap: wrap; gap: 8px; }
