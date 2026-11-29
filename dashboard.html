@@ -1,1 +1,84 @@
-<!-- TODO: Paste the current build's dashboard HTML here. -->
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Dashboard — Social Media Automation</title>
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/responsive.css" />
+</head>
+<body class="app-body">
+  <div class="app" id="app" data-state="loading">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Conversations">
+      <header class="sidebar-header">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">SM</div>
+          <span class="brand-name">Social Media Automation</span>
+        </div>
+        <button class="icon-btn drawer-close" id="drawer-close" aria-label="Close menu">✕</button>
+      </header>
+
+      <button class="btn btn-primary btn-block" id="new-conversation">+ New Conversation</button>
+
+      <label class="search">
+        <input type="search" id="conversation-search" placeholder="Search conversations" />
+      </label>
+
+      <nav class="conversation-list" id="conversation-list" aria-label="Conversation history">
+        <div class="empty-hint">No conversations yet.</div>
+      </nav>
+
+      <footer class="sidebar-footer">
+        <div class="profile">
+          <div class="avatar" id="profile-avatar" aria-hidden="true">?</div>
+          <div class="profile-meta">
+            <div class="profile-name" id="profile-name">Loading…</div>
+            <div class="profile-email" id="profile-email"></div>
+          </div>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="sign-out">Sign out</button>
+      </footer>
+    </aside>
+
+    <!-- Chat -->
+    <main class="chat" aria-label="Conversation">
+      <header class="chat-header">
+        <button class="icon-btn drawer-open" id="drawer-open" aria-label="Open menu">☰</button>
+        <div class="chat-title-wrap">
+          <h2 class="chat-title" id="chat-title">Select or start a conversation</h2>
+          <div class="chat-status" id="chat-status" aria-live="polite"></div>
+        </div>
+      </header>
+
+      <div class="connection-banner" id="connection-banner" hidden>
+        Connection lost. Reconnecting…
+      </div>
+
+      <section class="messages" id="messages" aria-live="polite" aria-label="Messages">
+        <div class="messages-empty" id="messages-empty">
+          <h3>No conversation selected</h3>
+          <p>Pick a conversation from the sidebar or start a new one to submit a request.</p>
+        </div>
+      </section>
+
+      <form class="composer" id="composer" autocomplete="off">
+        <textarea
+          id="composer-input"
+          placeholder="Describe your request… (Enter to send, Shift+Enter for new line)"
+          rows="1"
+          maxlength="8000"
+          required
+        ></textarea>
+        <button class="btn btn-primary send-btn" type="submit" id="send-btn" aria-label="Send message">
+          <span id="send-label">Send</span>
+        </button>
+      </form>
+    </main>
+  </div>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script type="module" src="js/dashboard.js"></script>
+</body>
+</html>
