@@ -18,7 +18,7 @@ function json(data: unknown, status = 200) {
 
 // Supabase's gateway validates the JWT signature when verify_jwt=true.
 function isServiceRoleRequest(req: Request): boolean {
-  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\\s+/i, "");
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
   const payload = token.split(".")[1];
   if (!payload) return false;
   try {
