@@ -1,21 +1,13 @@
 project_id = "mdnymgzqfzqywjhftlwv"
 
-# Existing token-authenticated Activepieces listener endpoints.
-[functions.sm-listener-ingest]
-verify_jwt = false
-
-[functions.sm-listener-control]
-verify_jwt = false
-
-# Browser JWT is verified inside the handler after CORS preflight is answered.
+# Browser requests use handler-level Auth JWT verification so CORS OPTIONS
+# preflight can complete before the function verifies the actual user token.
 [functions.website-inbound]
 verify_jwt = false
 
-# These service-to-service functions require a gateway-verified service_role JWT.
+# These internal endpoints are gateway-protected and additionally require
+# the service_role JWT used by the trusted Activepieces Supabase connection.
 [functions.website-inbound-dispatch]
-verify_jwt = true
-
-[functions.website-enqueue-outbound]
 verify_jwt = true
 
 [functions.website-outbound]
