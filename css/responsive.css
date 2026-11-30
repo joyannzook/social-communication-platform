@@ -16,3 +16,68 @@
   .brand-name { display: none; }
   .send-btn { padding: 0 16px; }
 }
+
+
+/* Mobile keyboard-aware composer */
+@media (max-width: 820px) {
+  .app {
+    position: fixed;
+    top: var(--visual-viewport-offset-top, 0px);
+    left: 0;
+    right: 0;
+    width: 100%;
+    height: var(--visual-viewport-height, 100dvh);
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .chat {
+    min-height: 0;
+    height: 100%;
+  }
+
+  .messages {
+    min-height: 0;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .composer {
+    flex: 0 0 auto;
+    align-items: flex-end;
+    padding-bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .composer textarea {
+    min-height: 56px;
+    max-height: min(220px, 32dvh);
+    font-size: 16px;
+    line-height: 1.5;
+    padding: 13px 14px;
+    overflow-y: auto;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  .send-btn {
+    min-height: 56px;
+    flex: 0 0 auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .composer {
+    gap: 8px;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+
+  .composer textarea {
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .send-btn {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}
