@@ -1,13 +1,12 @@
 # Website communication integration contract
 
-## Inbound browser intake
+## Website inbound (SM-00C)
 
 Endpoint: `POST /functions/v1/website-inbound`
 
-Authentication: Supabase user JWT in the Bearer header. The handler verifies the token with Supabase Auth. The browser must not send requester IDs, internal request IDs, external request IDs or route IDs.
+Authentication: Supabase user JWT in the Bearer header. The Edge Function verifies the JWT with Supabase Auth. The browser must not supply requester IDs, internal request IDs, external request IDs or route IDs.
 
 Request body:
-
 ```json
 {
   "conversation_id": "<conversation UUID>",
@@ -18,59 +17,38 @@ Request body:
 
 The client must persist and reuse the same `client_request_id` when retrying the same submission. Reusing the key with different text or a different conversation returns HTTP 409.
 
-HTTP 202 means the user message, shared request, canonical website route and durable handoff were committed. It does not mean downstream automation has completed.
+HTTP 202 means the message, shared request, canonical route and durable handoff were committed. It does not mean SM-00C or downstream automation has accepted or completed the request.
 
-## Inbound dispatcher and SM-00C
+## Inbound handoff dispatcher
 
 Endpoint: `POST /functions/v1/website-inbound-dispatch`
 
-Authentication: Supabase gateway-verified service_role JWT. Activepieces invokes this function from its scheduled dispatcher flow using the existing Supabase connection.
+- Supabase gateway JWT verification is enabled; the handler additionally requires a `service_role` JWT.
+- The Activepieces scheduled worker calls this endpoint with `{"limit":10}`.
+- It claims rows through `sm_website_claim_inbound_handoff` and returns `worker` plus a `handoffs[]` list.
+- For each item, Activepieces POSTs `{handoff_id, worker, handoff_payload}` to the existing SM-00C Catch Webhook URL.
+- SM-00C independently verifies the current lease and the exact stored payload against Supabase before processing.
+- On gateway 2xx, Activepieces calls `sm_website_finish_inbound_handoff` with `p_accepted=true`; on error it calls the same RPC with `p_accepted=false` and error metadata.
+- Delivery is at-least-once; the stable external request/provider identifiers must be preserved by SM-00C. A 2xx means gateway acceptance only.
 
-The dispatcher:
-1. Claims due rows with `sm_website_claim_inbound_handoff`.
-2. Reads the private synchronous Activepieces webhook URL from `sm_website_integration_config`.
-3. Sends `{handoff_id, worker, handoff_payload}` to the SM-00C `/sync` webhook.
-4. Records gateway acceptance or retry through `sm_website_finish_inbound_handoff`.
+## Website outbound (SM-00C-OUT)
 
-SM-00C verifies the handoff ID, active claim owner, route, request, conversation, message and payload against Supabase before interpreting the message. It preserves both the website `client_request_id` and the canonical `external_request_id`. The external ID is forwarded as SM-01's `request_id`, allowing the existing listener and processor flows to reconcile back to the exact website request rather than creating a second request.
+Claim endpoint: `POST /functions/v1/website-outbound-dispatch`
 
-A gateway 2xx means the request was accepted by SM-00C/SM-01 or a clarification was durably queued; it does not mean the downstream media task completed.
+- Supabase gateway JWT verification is enabled; the handler additionally requires a `service_role` JWT.
+- The Activepieces scheduled worker calls it with `{"limit":10}`.
+- It claims only website-channel rows from the existing `sm_outbound_queue` via `sm_website_claim_outbound`, returning `worker` and `items[]`.
 
-## Clarification and invalid request replies
+Per-item endpoint: `POST /functions/v1/website-outbound`
 
-SM-00C calls `POST /functions/v1/website-enqueue-outbound` with the handoff ID, claim worker, message text and status. The function independently loads the claimed handoff and verifies its canonical website request and route before idempotently inserting a website row into the existing `sm_outbound_queue`.
+- Called by Activepieces with `{"outbound_id":"<UUID>","worker":"<claim worker>" }`.
+- Requires a service_role JWT and verifies the queue claim, lease, canonical active/closed website route, matching request and owner/conversation relationship.
+- Accepted payload is `{"text":"...","format":"text"}` or `{"message":{"text":"...","format":"text"}}`; optional status values are `completed`, `failed`, and `awaiting_clarification`.
+- Inbox messages are idempotent on the unique `messages.outbound_id` constraint. Status notifications are idempotent by requester and outbound ID.
+- Activepieces calls `sm_finish_outbound` with `sent` after successful inbox persistence or `failed` after an error, allowing the existing exponential retry/dead-letter lifecycle to run.
 
-The idempotency key is stable per website client request and reply status. The website queue uses the existing outbound queue; no parallel outbound queue is created.
+## Trust and deployment boundary
 
-## Lifecycle replies and notifications
+All privileged endpoints use the existing Supabase service_role connection from the dedicated Activepieces project. No service key belongs in browser code or the public repository. The public website inbound endpoint derives its owner from a verified user JWT.
 
-The existing `sm-listener-ingest` function still records events through `sm_record_flow_event`. For selected lifecycle events, it then calls `sm_website_enqueue_event_reply`. That function resolves the request by its stable external request ID and only enqueues a response if the shared request is website-originated and has a matching canonical route.
-
-User-visible events include request acceptance, processor start, Buffer preparation, archive start and final reconciliation (completed, partially completed or failed). The event-to-message enqueue is idempotent. Non-website requests are a no-op.
-
-## Website outbound delivery
-
-Endpoint: `POST /functions/v1/website-outbound`
-
-Authentication: gateway-verified service_role JWT. The function receives only `{ "outbound_id": "<claimed queue UUID>" }`, then independently loads and validates:
-- queue channel is `website`;
-- the queue row is currently claimed/sending and the claim has not expired;
-- the canonical route belongs to the same request and is website-originated;
-- the website request has the same owner, conversation and route.
-
-The function inserts an inbox message idempotently using the unique `messages.outbound_id` constraint and creates an idempotent notification for message/status updates. Supported status updates include processing, completed, partially completed, failed and awaiting clarification.
-
-## Outbound dispatcher
-
-Endpoint: `POST /functions/v1/website-outbound-dispatch`
-
-Authentication: gateway-verified service_role JWT. The function:
-1. Calls `sm_website_claim_outbound`, which recovers expired website claims and then uses the shared channel-scoped claim function.
-2. Calls `website-outbound` for each claimed website item.
-3. Finishes the existing queue item through `sm_finish_outbound`, retrying failures with the existing exponential backoff.
-
-Only the website channel is claimed by this dispatcher. WhatsApp and ntfy queues are untouched.
-
-## Operational boundary
-
-The website Edge Functions are deployed. The existing `sm-listener-ingest` function is updated to enqueue website lifecycle replies. The SM-00C inbound gateway flow is published/enabled. The two scheduled Activepieces worker flows are published but disabled because the connected Activepieces project has exhausted its credits. No production end-to-end handoff test has passed yet. A mock/empty-queue run is not an end-to-end pass.
+The three scheduled/entry flows remain separate from the shared request ledger, canonical route registry and outbound queue. The Activepieces dispatcher is responsible for settlement after each item. A mock test, empty-queue test or HTTP 202 alone is not an end-to-end pass.
