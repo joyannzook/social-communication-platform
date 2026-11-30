@@ -1,9 +1,11 @@
-# Supabase local/deployment configuration for website communication functions.
-# Service-to-service endpoints authenticate with their dedicated shared secrets in code.
-# Keep user-facing website-inbound on platform JWT verification.
-[functions.website-inbound]
-verify_jwt = true
+project_id = "mdnymgzqfzqywjhftlwv"
 
+# CORS preflight requests do not carry a user JWT. The handler itself verifies
+# the user's bearer token with Supabase Auth before any privileged operation.
+[functions.website-inbound]
+verify_jwt = false
+
+# These server-to-server functions authenticate their dedicated shared secret.
 [functions.website-inbound-dispatch]
 verify_jwt = false
 
