@@ -23,6 +23,18 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+// Supabase's gateway validates the JWT signature when verify_jwt=true.
+function isServiceRoleRequest(req: Request): boolean {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\\s+/i, "");
+  const payload = token.split(".")[1];
+  if (!payload) return false;
+  try {
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+    return JSON.parse(decoded)?.role === "service_role";
+  } catch { return false; }
+}
+
 function readSecretKey(): string {
   const raw = Deno.env.get("SUPABASE_SECRET_KEYS");
   if (raw) {
@@ -38,9 +50,7 @@ serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { status: 204 });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
 
-  const expected = Deno.env.get("SM_00C_OUTBOUND_SECRET") ?? "";
-  const supplied = req.headers.get("X-Outbound-Secret") ?? "";
-  if (expected.length < 32 || !safeEqual(supplied, expected)) return json({ error: "unauthorized" }, 401);
+  if (!isServiceRoleRequest(req)) return json({ error: "service_role_required" }, 403);
 
   try {
     const body = await req.json().catch(() => null);
