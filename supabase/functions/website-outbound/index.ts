@@ -7,7 +7,7 @@ import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ALLOWED_STATUS = new Set(["completed", "failed", "awaiting_clarification"]);
+const ALLOWED_STATUS = new Set(["processing", "completed", "partially_completed", "failed", "awaiting_clarification"]);
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -152,15 +152,23 @@ serve(async (req) => {
       const { error: conversationUpdateError } = await admin.from("conversations")
         .update({ status }).eq("id", route.conversation_id).eq("requester_id", route.requester_id);
       if (conversationUpdateError) throw conversationUpdateError;
+    }
 
+    if (messageText || ALLOWED_STATUS.has(status)) {
+      const notificationType = ALLOWED_STATUS.has(status) ? status : "message";
+      const notificationTitle = status === "completed" ? "Request completed"
+        : status === "partially_completed" ? "Request partially completed"
+        : status === "processing" ? "Request update"
+        : status === "failed" ? "Request failed"
+        : status === "awaiting_clarification" ? "Clarification needed"
+        : "New response";
       const { error: notificationError } = await admin.from("notifications").upsert({
         requester_id: route.requester_id,
         conversation_id: route.conversation_id,
         request_id: outboundRow.request_id,
-        idempotency_key: `website-outbound:${outboundRow.outbound_id}:${status}`,
-        type: status,
-        title: status === "completed" ? "Request completed"
-          : status === "failed" ? "Request failed" : "Clarification needed",
+        idempotency_key: `website-outbound:${outboundRow.outbound_id}:${notificationType}`,
+        type: notificationType,
+        title: notificationTitle,
         body: messageText || null,
       }, { onConflict: "requester_id,idempotency_key", ignoreDuplicates: true });
       if (notificationError) throw notificationError;
