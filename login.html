@@ -12,21 +12,11 @@
   <main class="auth-card" role="main">
     <h1 class="auth-title">Welcome back</h1>
     <p class="auth-subtitle">Sign in to continue to your conversations.</p>
-    <form id="login-form" novalidate>
-      <label class="field">
-        <span>Email</span>
-        <input type="email" name="email" autocomplete="email" required />
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input type="password" name="password" autocomplete="current-password" required minlength="6" />
-      </label>
-      <div id="login-error" class="form-error" hidden></div>
-      <button class="btn btn-primary btn-block" type="submit" id="login-btn">Sign in</button>
-    </form>
+    <button class="btn btn-primary btn-block" type="button" id="google-signin-btn">Continue with Google</button>
+    <div id="login-error" class="form-error" hidden></div>
+    <p class="auth-subtitle" style="margin-top:1.25rem">Email and password sign-in <strong>Coming Soon</strong>.</p>
     <div class="auth-links">
-      <a href="register.html">Create an account</a>
-      <a href="#" id="reset-link">Forgot password?</a>
+      <a href="register.html">New here? Create an account with Google</a>
     </div>
   </main>
   <script type="module" src="js/auth.js"></script>
