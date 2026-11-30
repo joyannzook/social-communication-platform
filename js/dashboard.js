@@ -306,7 +306,9 @@ composer.addEventListener("submit", async (e) => {
       toast("Your message was accepted, but the conversation history could not be refreshed yet.", "warning");
     }
 
-    if (res.handoff_status !== "accepted") {
+    if (res.handoff_status === "dead_letter") {
+      toast("Message was saved, but the gateway handoff exhausted its retry limit.", "error");
+    } else if (res.handoff_status !== "accepted") {
       toast("Message saved. It is waiting for the automation gateway handoff.", "warning");
     }
     refreshConversations();
@@ -315,9 +317,11 @@ composer.addEventListener("submit", async (e) => {
     pendingNode.querySelector(".delivery").className = "delivery failed";
     pendingNode.querySelector(".delivery").textContent = "failed";
     toast(userFacingError(err), "error");
-    if (!input.value) input.value = text;
-    localStorage.setItem(`draft:${conversationId}`, text);
-    autosize(input);
+    if (state.activeId === conversationId) {
+      if (!input.value) input.value = text;
+      localStorage.setItem(`draft:${conversationId}`, text);
+      autosize(input);
+    }
     // Keep the same client_request_id for a retry of this exact submission.
   } finally {
     state.sending = false;
