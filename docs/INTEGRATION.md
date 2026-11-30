@@ -32,7 +32,7 @@ The dispatcher:
 3. Sends `{handoff_id, worker, handoff_payload}` to the SM-00C `/sync` webhook.
 4. Records gateway acceptance or retry through `sm_website_finish_inbound_handoff`.
 
-SM-00C verifies the handoff ID, active claim owner, route, request, conversation, message and payload against Supabase before interpreting the message. It preserves the stable website `client_request_id` and sends a validated canonical request to the existing SM-01 webhook.
+SM-00C verifies the handoff ID, active claim owner, route, request, conversation, message and payload against Supabase before interpreting the message. It preserves both the website `client_request_id` and the canonical `external_request_id`. The external ID is forwarded as SM-01's `request_id`, allowing the existing listener and processor flows to reconcile back to the exact website request rather than creating a second request.
 
 A gateway 2xx means the request was accepted by SM-00C/SM-01 or a clarification was durably queued; it does not mean the downstream media task completed.
 
@@ -41,6 +41,12 @@ A gateway 2xx means the request was accepted by SM-00C/SM-01 or a clarification 
 SM-00C calls `POST /functions/v1/website-enqueue-outbound` with the handoff ID, claim worker, message text and status. The function independently loads the claimed handoff and verifies its canonical website request and route before idempotently inserting a website row into the existing `sm_outbound_queue`.
 
 The idempotency key is stable per website client request and reply status. The website queue uses the existing outbound queue; no parallel outbound queue is created.
+
+## Lifecycle replies and notifications
+
+The existing `sm-listener-ingest` function still records events through `sm_record_flow_event`. For selected lifecycle events, it then calls `sm_website_enqueue_event_reply`. That function resolves the request by its stable external request ID and only enqueues a response if the shared request is website-originated and has a matching canonical route.
+
+User-visible events include request acceptance, processor start, Buffer preparation, archive start and final reconciliation (completed, partially completed or failed). The event-to-message enqueue is idempotent. Non-website requests are a no-op.
 
 ## Website outbound delivery
 
@@ -52,7 +58,7 @@ Authentication: gateway-verified service_role JWT. The function receives only `{
 - the canonical route belongs to the same request and is website-originated;
 - the website request has the same owner, conversation and route.
 
-The function inserts an inbox message idempotently using the unique `messages.outbound_id` constraint. It creates an idempotent notification for `completed`, `failed`, or `awaiting_clarification` status updates.
+The function inserts an inbox message idempotently using the unique `messages.outbound_id` constraint and creates an idempotent notification for message/status updates. Supported status updates include processing, completed, partially completed, failed and awaiting clarification.
 
 ## Outbound dispatcher
 
@@ -67,4 +73,4 @@ Only the website channel is claimed by this dispatcher. WhatsApp and ntfy queues
 
 ## Operational boundary
 
-The Edge Functions are deployed. The inbound gateway flow is published/enabled. The inbound and outbound scheduled Activepieces worker flows are validated but currently disabled because the connected Activepieces project has exhausted its credits. No production end-to-end handoff test has passed yet. A mock/empty-queue run is not an end-to-end pass.
+The website Edge Functions are deployed. The existing `sm-listener-ingest` function is updated to enqueue website lifecycle replies. The SM-00C inbound gateway flow is published/enabled. The two scheduled Activepieces worker flows are published but disabled because the connected Activepieces project has exhausted its credits. No production end-to-end handoff test has passed yet. A mock/empty-queue run is not an end-to-end pass.
