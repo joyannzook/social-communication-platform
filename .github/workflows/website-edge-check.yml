@@ -1,0 +1,32 @@
+name: Website Edge Function checks
+
+on:
+  push:
+    branches:
+      - stage2-communication-platform-corrections
+    paths:
+      - "supabase/functions/**"
+      - "supabase/config.toml"
+      - ".github/workflows/website-edge-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deno-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Type-check website Edge Functions
+        run: |
+          deno check supabase/functions/website-inbound/index.ts
+          deno check supabase/functions/website-inbound-dispatch/index.ts
+          deno check supabase/functions/website-enqueue-outbound/index.ts
+          deno check supabase/functions/website-outbound/index.ts
+          deno check supabase/functions/website-outbound-dispatch/index.ts
