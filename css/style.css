@@ -182,8 +182,9 @@ button { font: inherit; cursor: pointer; }
 .composer textarea {
   flex: 1; resize: none; border: 1px solid var(--border);
   border-radius: var(--radius); padding: 10px 14px;
-  font-family: inherit; font-size: 14.5px; line-height: 1.4;
-  max-height: 160px; min-height: 44px; overflow-y: auto;
+  font-family: inherit; font-size: 16px; line-height: 1.5;
+  max-height: 220px; min-height: 56px; overflow-y: auto;
+  overflow-wrap: anywhere; -webkit-appearance: none;
   background: var(--bg);
 }
 .composer textarea:focus { outline: 2px solid var(--primary-soft); border-color: var(--primary); }
