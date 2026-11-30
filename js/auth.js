@@ -1,99 +1,57 @@
 import { supabase } from "./supabase-client.js";
 
-const $ = (s) => document.querySelector(s);
+const $ = (selector) => document.querySelector(selector);
 
-function showError(id, msg) {
-  const box = document.getElementById(id);
+function showError(message) {
+  const box = document.getElementById("login-error") || document.getElementById("register-error");
   if (!box) return;
-  box.textContent = msg;
-  box.hidden = !msg;
+  box.textContent = message || "";
+  box.hidden = !message;
 }
 
-function showInfo(id, msg) {
-  const box = document.getElementById(id);
-  if (!box) return;
-  box.textContent = msg;
-  box.hidden = !msg;
+function friendlyAuthError(error) {
+  const message = String(error?.message || "");
+  if (/provider is not enabled|unsupported provider/i.test(message)) {
+    return "Google sign-in is not enabled yet in Supabase Auth. Please check the Google provider settings.";
+  }
+  if (/redirect|url/i.test(message)) {
+    return "The sign-in redirect URL is not allowed. Add this website's dashboard URL to Supabase Auth URL Configuration.";
+  }
+  return message || "Google sign-in could not be started. Please try again.";
 }
 
-// If already signed in, bounce to dashboard.
+// If a valid session already exists, continue to the dashboard.
 (async () => {
-  const { data } = await supabase.auth.getSession();
-  if (data.session) window.location.replace("/dashboard.html");
+  try {
+    const { data, error } = await supabase.auth.getSession();
+    if (!error && data.session) window.location.replace("/dashboard.html");
+  } catch (error) {
+    showError(friendlyAuthError(error));
+  }
 })();
 
-// ---------- Login ----------
-const loginForm = $("#login-form");
-if (loginForm) {
-  loginForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = $("#login-btn");
-    btn.disabled = true; btn.textContent = "Signing in…";
-    showError("login-error", "");
-    const fd = new FormData(loginForm);
-    const email = String(fd.get("email") || "").trim();
-    const password = String(fd.get("password") || "");
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    btn.disabled = false; btn.textContent = "Sign in";
-    if (error) { showError("login-error", friendlyAuthError(error)); return; }
-    window.location.replace("/dashboard.html");
-  });
-}
+// Google OAuth serves both sign-in and sign-up. Supabase creates the user
+// on the first successful Google authentication.
+const googleButton = $("#google-signin-btn");
+if (googleButton) {
+  googleButton.addEventListener("click", async () => {
+    googleButton.disabled = true;
+    const originalText = googleButton.textContent;
+    googleButton.textContent = "Connecting to Google…";
+    showError("");
 
-const resetLink = $("#reset-link");
-if (resetLink) {
-  resetLink.addEventListener("click", async (e) => {
-    e.preventDefault();
-    const email = prompt("Enter your account email to receive a reset link:");
-    if (!email) return;
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/login.html`,
-    });
-    alert(error ? friendlyAuthError(error) : "If that address exists, a reset email has been sent.");
-  });
-}
-
-// ---------- Registration ----------
-const registerForm = $("#register-form");
-if (registerForm) {
-  registerForm.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const btn = $("#register-btn");
-    showError("register-error", "");
-    showInfo("register-info", "");
-
-    const fd = new FormData(registerForm);
-    const display_name = String(fd.get("display_name") || "").trim();
-    const email = String(fd.get("email") || "").trim();
-    const password = String(fd.get("password") || "");
-    const confirm = String(fd.get("password_confirm") || "");
-
-    if (password !== confirm) { showError("register-error", "Passwords do not match."); return; }
-    if (password.length < 8) { showError("register-error", "Password must be at least 8 characters."); return; }
-
-    btn.disabled = true; btn.textContent = "Creating…";
-    const { data, error } = await supabase.auth.signUp({
-      email, password,
-      options: { data: { display_name } },
-    });
-    btn.disabled = false; btn.textContent = "Create account";
-
-    if (error) { showError("register-error", friendlyAuthError(error)); return; }
-
-    if (data.session) {
-      window.location.replace("/dashboard.html");
-    } else {
-      showInfo("register-info", "Check your inbox to confirm your email address, then sign in.");
-      registerForm.reset();
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/dashboard.html`,
+        },
+      });
+      if (error) throw error;
+    } catch (error) {
+      showError(friendlyAuthError(error));
+      googleButton.disabled = false;
+      googleButton.textContent = originalText;
     }
   });
-}
-
-function friendlyAuthError(err) {
-  const m = String(err?.message || "").toLowerCase();
-  if (m.includes("invalid login")) return "Incorrect email or password.";
-  if (m.includes("email not confirmed")) return "Please confirm your email before signing in.";
-  if (m.includes("already registered") || m.includes("user already")) return "An account with that email already exists.";
-  if (m.includes("password")) return "Password does not meet requirements.";
-  return err?.message || "Something went wrong. Please try again.";
 }
