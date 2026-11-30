@@ -141,8 +141,6 @@ serve(async (req) => {
     return json({
       message_id: accepted.message_id,
       request_id: accepted.request_id,
-      external_request_id: accepted.external_request_id,
-      route_id: accepted.route_id,
       handoff_id: accepted.handoff_id,
       handoff_status: isAccepted ? "accepted" : accepted.handoff_status,
       delivery_status: isAccepted ? "submitted" : accepted.delivery_status,

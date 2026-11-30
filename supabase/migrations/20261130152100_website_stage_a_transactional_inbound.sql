@@ -85,7 +85,7 @@ create table public.sm_website_inbound_handoff (
   conversation_id uuid not null references public.conversations(id) on delete restrict,
   message_id uuid not null unique references public.messages(id) on delete restrict,
   external_request_id text not null unique,
-  client_request_id text not null unique,
+  client_request_id text not null,
   handoff_payload jsonb not null check (jsonb_typeof(handoff_payload) = 'object'),
   delivery_status text not null default 'queued'
     check (delivery_status in ('queued','claimed','accepted','dead_letter')),
@@ -229,6 +229,7 @@ declare
   v_handoff_status text;
   v_delivery_status text;
   v_existing_text text;
+  v_existing_conversation_id uuid;
   v_conversation public.conversations%rowtype;
   v_route public.sm_communication_routes%rowtype;
   v_payload jsonb;
@@ -264,9 +265,9 @@ begin
   end if;
 
   -- Same client key + same body returns the original request/route/message/handoff.
-  select wr.request_id, wr.external_request_id, wr.route_id,
+  select wr.request_id, wr.external_request_id, wr.route_id, wr.conversation_id,
          m.id, m.message_text, h.handoff_id, h.delivery_status, m.delivery_status
-    into v_request_id, v_external_request_id, v_route_id,
+    into v_request_id, v_external_request_id, v_route_id, v_existing_conversation_id,
          v_message_id, v_existing_text, v_handoff_id, v_handoff_status, v_delivery_status
   from public.website_requests wr
   join public.messages m on m.request_id = wr.request_id
@@ -275,7 +276,10 @@ begin
     and wr.client_request_id = v_client_request_id
   for update of wr, m, h;
   if found then
-    if v_existing_text <> p_message_text then raise exception 'idempotency_conflict'; end if;
+    if v_existing_conversation_id is distinct from p_conversation_id
+      or v_existing_text <> p_message_text then
+      raise exception 'idempotency_conflict';
+    end if;
     return pg_catalog.jsonb_build_object(
       'message_id', v_message_id, 'request_id', v_request_id,
       'external_request_id', v_external_request_id, 'route_id', v_route_id,
@@ -323,9 +327,9 @@ begin
   where origin_channel = 'website' and provider_message_id = v_provider_message_id
   for update;
   if found then
-    if v_route.request_id <> v_request_id
-      or v_route.requester_id <> p_requester_id::text
-      or v_route.conversation_id <> p_conversation_id::text
+    if v_route.request_id is distinct from v_request_id
+      or v_route.requester_id is distinct from p_requester_id::text
+      or v_route.conversation_id is distinct from p_conversation_id::text
       or v_route.route_status <> 'active' then
       raise exception 'existing_route_relationship_conflict';
     end if;

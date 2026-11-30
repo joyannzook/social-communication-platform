@@ -294,11 +294,16 @@ composer.addEventListener("submit", async (e) => {
     localStorage.removeItem(storageKey);
 
     // Replace the optimistic bubble with authoritative persisted history.
-    const authoritative = await listMessages(conversationId);
-    if (state.activeId === conversationId) {
-      state.rendered = new Set();
-      document.getElementById("messages").innerHTML = "";
-      for (const message of authoritative) appendMessage(message);
+    try {
+      const authoritative = await listMessages(conversationId);
+      if (state.activeId === conversationId) {
+        state.rendered = new Set();
+        document.getElementById("messages").innerHTML = "";
+        for (const message of authoritative) appendMessage(message);
+      }
+    } catch (historyError) {
+      console.error("Could not refresh persisted message history", historyError);
+      toast("Your message was accepted, but the conversation history could not be refreshed yet.", "warning");
     }
 
     if (res.handoff_status !== "accepted") {
