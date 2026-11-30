@@ -1,6 +1,6 @@
 # Website communication database layer
 
-The Stage A migration integrates the website with the existing automation schema. It does not create a second route registry or outbound queue.
+Stage A is applied to the live Supabase project. The Stage 2 branch remains the source of implementation changes; production schema and branch artifacts must be kept aligned.
 
 ## Shared infrastructure retained
 
@@ -19,29 +19,22 @@ The Stage A migration integrates the website with the existing automation schema
 - `notifications`: owner-scoped in-app notifications with idempotency keys.
 - `sm_website_inbound_handoff`: durable inbound delivery records only. It is not an outbound queue.
 
-Each website request gets one row in `sm_communication_routes`, linked to its request and conversation. The server-generated `reply_destination_ref` is an opaque website reference; it is not an authorization token.
+Each website request gets one row in `sm_communication_routes`, linked to its request and conversation. The server-generated `reply_destination_ref` is opaque and is not an authorization token.
 
-## Transactional intake
+## Transactional intake and handoff
 
-`sm_website_accept_message` is callable only by `service_role` and runs the request creation/retrieval, external ID assignment, route registration, user-message insert and handoff insert in one database transaction.
+`sm_website_accept_message` is callable only by `service_role` and creates/retrieves the shared request, external ID, route, user message and handoff in one transaction. The Edge Function derives requester identity from a verified Auth JWT; the browser cannot supply it.
 
-The browser supplies only:
-- its authenticated conversation UUID;
-- a stable UUID `client_request_id`;
-- message text and format.
+The website inbound function now only persists and returns HTTP 202. A separate scheduled dispatcher claims durable handoffs and forwards them to SM-00C. Delivery is at-least-once, so SM-00C must deduplicate on stable external request/provider identifiers. A gateway 2xx means accepted, not completed.
 
-The Edge Function verifies the JWT with Supabase Auth and passes the verified user ID to the privileged RPC. Reusing the same client ID with different text is rejected.
+## Outbound
 
-## Handoff lifecycle
+The existing `sm_outbound_queue` is the only outbound queue. SM-00C-OUT claims website channel rows through the existing outbound lifecycle, then calls `website-outbound` with only the claimed `outbound_id`. The Edge Function independently resolves and validates the canonical website route and matching website request, then inserts the inbox message idempotently through the unique `messages.outbound_id` key.
 
-`queued → claimed → accepted` or `queued → claimed → queued/dead_letter`.
+## RLS and trust boundaries
 
-Claim leases recover after expiry. Delivery is at-least-once, so SM-00C must deduplicate using the stable external request/provider message identifiers. A 2xx response means SM-00C accepted the handoff, not that downstream automation completed.
-
-## RLS
-
-Authenticated users can read their own conversations, messages, website requests and notifications. They can create conversations and rename their own conversations. They cannot insert messages or access communication routes, outbound queue rows, or inbound handoffs directly. Privileged intake and handoff RPCs are granted only to `service_role`.
+Authenticated users can read only their own conversations, messages, website requests and notifications. They cannot directly insert messages or access route, outbound queue or inbound handoff rows. Privileged intake, handoff and outbound operations run server-side.
 
 ## Deployment status
 
-This file documents the migration design in the Stage 2 branch. The migration has not been applied to the live Supabase project. The outbound Edge Function/adapter, clarification adapter, Activepieces flows and non-production integration tests remain separate work packages.
+Stage A database migration is applied and verified in production. The Edge Function sources in this branch are not deployed. The Activepieces SM-00C dispatcher and SM-00C-OUT flows have not been created or activated. Authenticated end-to-end website testing remains pending.
