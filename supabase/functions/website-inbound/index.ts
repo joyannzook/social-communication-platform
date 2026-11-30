@@ -1,164 +1,155 @@
-// SM-00C INBOUND adapter (website channel).
-// Verifies the authenticated user, persists the message + request identity,
-// and forwards the standard envelope to the existing SM-00C Activepieces webhook.
+// Website inbound adapter (SM-00C).
+// Authenticates the user, atomically persists the submission, then attempts
+// at-least-once delivery from the durable handoff table to Activepieces.
 
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const CORS = {
-  "Access-Control-Allow-Origin": Deno.env.get("WEBSITE_ALLOWED_ORIGINS") ?? "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+const MAX_LEN = 8000;
+const allowedOrigins = (Deno.env.get("WEBSITE_ALLOWED_ORIGINS") ?? "")
+  .split(",").map((value) => value.trim()).filter(Boolean);
 
-const MAX_LEN = parseInt(Deno.env.get("MESSAGE_MAX_LENGTH") ?? "8000", 10);
+function headersFor(origin: string | null): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Access-Control-Allow-Headers": "authorization, apikey, x-client-info, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+    "Content-Type": "application/json",
+  };
+  if (origin && allowedOrigins.includes(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  return headers;
+}
+
+function json(data: unknown, status = 200, origin: string | null = null) {
+  return new Response(JSON.stringify(data), { status, headers: headersFor(origin) });
+}
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
-  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  const origin = req.headers.get("Origin");
+  if (origin && !allowedOrigins.includes(origin)) return json({ error: "origin_not_allowed" }, 403, null);
+  if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: headersFor(origin) });
+  if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
 
   try {
-    const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
-    if (!token) return json({ error: "unauthorized" }, 401);
+    const authorization = req.headers.get("Authorization") ?? "";
+    const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
+    if (!tokenMatch) return json({ error: "unauthorized" }, 401, origin);
 
-    const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-    const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const SM00C_URL = Deno.env.get("SM_00C_WEBHOOK_URL");
-    const SM00C_SECRET = Deno.env.get("SM_00C_WEBHOOK_SECRET") ?? "";
-
-    if (!SM00C_URL) return json({ error: "gateway_not_configured" }, 500);
-
-    // Verify the user with their own token (never trust body-supplied identity).
-    const userClient = createClient(SUPABASE_URL, ANON_KEY, {
-      global: { headers: { Authorization: `Bearer ${token}` } },
-    });
-    const { data: ud, error: ue } = await userClient.auth.getUser();
-    if (ue || !ud.user) return json({ error: "unauthorized" }, 401);
-    const requesterId = ud.user.id;
-
-    const body = await req.json().catch(() => ({}));
-    const conversation_id = body.conversation_id;
-    const text = typeof body.text === "string" ? body.text : "";
-    const client_message_id = typeof body.client_message_id === "string" ? body.client_message_id : "";
-
-    if (!conversation_id || !client_message_id || !text.trim()) {
-      return json({ error: "missing_fields" }, 400);
-    }
-    if (text.length > MAX_LEN) return json({ error: "message_too_long" }, 400);
-
-    const admin = createClient(SUPABASE_URL, SERVICE_KEY);
-
-    // Ownership check
-    const { data: conv, error: ce } = await admin
-      .from("conversations")
-      .select("id, requester_id, route_id")
-      .eq("id", conversation_id)
-      .single();
-    if (ce || !conv) return json({ error: "conversation_not_found" }, 404);
-    if (conv.requester_id !== requesterId) return json({ error: "forbidden" }, 403);
-    if (!conv.route_id) return json({ error: "route_missing" }, 409);
-
-    // Idempotency: same client_message_id returns existing record.
-    const { data: existing } = await admin
-      .from("messages")
-      .select("id, request_id, delivery_status")
-      .eq("conversation_id", conversation_id)
-      .eq("client_message_id", client_message_id)
-      .maybeSingle();
-    if (existing) {
-      return json({
-        message_id: existing.id,
-        request_id: existing.request_id,
-        delivery_status: existing.delivery_status,
-        duplicate: true,
-      });
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !anonKey || !serviceKey) {
+      return json({ error: "server_configuration_error" }, 500, origin);
     }
 
-    const request_id = crypto.randomUUID();
-    const received_at = new Date().toISOString();
+    const userClient = createClient(supabaseUrl, anonKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+    });
+    const { data: authData, error: authError } = await userClient.auth.getUser(tokenMatch[1]);
+    if (authError || !authData.user) return json({ error: "unauthorized" }, 401, origin);
 
-    // Persist user message
-    const { data: msg, error: me } = await admin.from("messages").insert({
-      conversation_id,
-      requester_id: requesterId,
-      request_id,
-      route_id: conv.route_id,
-      sender_type: "user",
-      message_text: text,
-      message_format: "text",
-      client_message_id,
-      delivery_status: "pending",
-    }).select("id").single();
-    if (me) { console.error(me); return json({ error: "db_error" }, 500); }
+    const body = await req.json().catch(() => null);
+    const conversationId = typeof body?.conversation_id === "string" ? body.conversation_id : "";
+    const clientRequestId = typeof body?.client_request_id === "string" ? body.client_request_id : "";
+    const messageText = typeof body?.message?.text === "string" ? body.message.text.trim() : "";
+    const messageFormat = body?.message?.format ?? "text";
 
-    // Persist request lifecycle record
-    await admin.from("website_requests").insert({
-      request_id,
-      conversation_id,
-      requester_id: requesterId,
-      route_id: conv.route_id,
-      client_message_id,
-      status: "received",
-      origin_channel: "website",
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientRequestId)
+      || !messageText || messageFormat !== "text") {
+      return json({ error: "invalid_payload" }, 400, origin);
+    }
+    if (messageText.length > MAX_LEN) return json({ error: "message_too_long" }, 400, origin);
+
+    const admin = createClient(supabaseUrl, serviceKey, {
+      auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
-    // Build standard inbound envelope
-    const envelope = {
-      schema_version: "1.0",
-      event_type: "USER_MESSAGE",
-      request_id,
-      client_request_id: client_message_id,
-      origin: {
-        channel: "website",
-        receiver_flow: "SM-00C",
-        requester_id: requesterId,
-        conversation_id,
-        provider_message_id: client_message_id,
-        route_id: conv.route_id,
-      },
-      message: { text, format: "text" },
-      received_at,
-    };
+    // One database transaction creates/retrieves request, route, message and handoff.
+    const { data: accepted, error: acceptError } = await admin.rpc("sm_website_accept_message", {
+      p_requester_id: authData.user.id,
+      p_conversation_id: conversationId,
+      p_client_request_id: clientRequestId,
+      p_message_text: messageText,
+    });
 
-    // Forward to SM-00C
-    let delivery_status: "submitted" | "failed" = "submitted";
-    try {
-      const r = await fetch(SM00C_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Webhook-Secret": SM00C_SECRET,
-        },
-        body: JSON.stringify(envelope),
-      });
-      if (!r.ok) {
-        console.error("SM-00C responded", r.status, await r.text().catch(() => ""));
-        delivery_status = "failed";
+    if (acceptError || !accepted) {
+      const reason = String(acceptError?.message ?? "");
+      if (reason.includes("conversation_forbidden")) return json({ error: "forbidden" }, 403, origin);
+      if (reason.includes("conversation_not_found")) return json({ error: "conversation_not_found" }, 404, origin);
+      if (reason.includes("idempotency_conflict") || reason.includes("client_request_id_conflicts")) {
+        return json({ error: "idempotency_conflict" }, 409, origin);
       }
-    } catch (err) {
-      console.error("SM-00C forward failed", err);
-      delivery_status = "failed";
+      if (reason.includes("message_too_long")) return json({ error: "message_too_long" }, 400, origin);
+      if (reason.includes("empty_message")) return json({ error: "empty_message" }, 400, origin);
+      console.error("website_intake_failed", reason || "unknown_error");
+      return json({ error: "intake_failed" }, 500, origin);
     }
 
-    await admin.from("messages").update({ delivery_status }).eq("id", msg.id);
+    const webhookUrl = Deno.env.get("SM_00C_WEBHOOK_URL");
+    const webhookSecret = Deno.env.get("SM_00C_WEBHOOK_SECRET");
+    const acceptedHandoffs = new Set<string>();
 
-    // First message becomes the conversation title if it's still the default.
-    if ((conv as any).title === "New conversation" || !(conv as any).title) {
-      const derived = text.trim().slice(0, 60);
-      await admin.from("conversations").update({ title: derived }).eq("id", conversation_id);
+    // If the gateway is not configured yet, leave the durable handoff queued.
+    // A scheduled dispatcher can later drain the same table without resubmitting the message.
+    if (webhookUrl && webhookSecret) {
+      const worker = `website-inbound:${crypto.randomUUID()}`;
+      const { data: claimed, error: claimError } = await admin.rpc("sm_website_claim_inbound_handoff", {
+        p_worker: worker,
+        p_limit: 10,
+        p_lease_seconds: 90,
+      });
+
+      if (claimError) {
+        console.error("website_handoff_claim_failed", claimError.message);
+      } else {
+        for (const handoff of (claimed ?? [])) {
+          let wasAccepted = false;
+          let errorPayload: Record<string, unknown> | null = null;
+          try {
+            const response = await fetch(webhookUrl, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Webhook-Secret": webhookSecret,
+              },
+              body: JSON.stringify(handoff.handoff_payload),
+              signal: AbortSignal.timeout(15000),
+            });
+            wasAccepted = response.ok;
+            if (!response.ok) errorPayload = { code: "gateway_http_error", status: response.status };
+          } catch (error) {
+            errorPayload = { code: "gateway_network_error" };
+          }
+
+          const { error: finishError } = await admin.rpc("sm_website_finish_inbound_handoff", {
+            p_handoff_id: handoff.handoff_id,
+            p_worker: worker,
+            p_accepted: wasAccepted,
+            p_error: errorPayload,
+          });
+          if (finishError) {
+            console.error("website_handoff_finish_failed", finishError.message);
+          } else if (wasAccepted) {
+            acceptedHandoffs.add(handoff.handoff_id);
+          }
+        }
+      }
     }
 
-    return json({ message_id: msg.id, request_id, delivery_status });
-  } catch (err) {
-    console.error(err);
-    return json({ error: "server_error" }, 500);
+    const isAccepted = acceptedHandoffs.has(accepted.handoff_id);
+    return json({
+      message_id: accepted.message_id,
+      request_id: accepted.request_id,
+      external_request_id: accepted.external_request_id,
+      route_id: accepted.route_id,
+      handoff_id: accepted.handoff_id,
+      handoff_status: isAccepted ? "accepted" : accepted.handoff_status,
+      delivery_status: isAccepted ? "submitted" : accepted.delivery_status,
+      duplicate: accepted.duplicate,
+    }, 202, origin);
+  } catch (error) {
+    console.error("website_inbound_unexpected_error", error instanceof Error ? error.message : "unknown_error");
+    return json({ error: "server_error" }, 500, req.headers.get("Origin"));
   }
 });
-
-function json(data: unknown, status = 200) {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...CORS, "Content-Type": "application/json" },
-  });
-}

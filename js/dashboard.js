@@ -3,7 +3,7 @@ import { CONFIG } from "./config.js";
 import { el, fmtTime, toast, statusLabel, statusBadge } from "./ui.js";
 import { listConversations, createConversation } from "./conversations.js";
 import { listMessages } from "./messages.js";
-import { submitRequest } from "./request-submission.js";
+import { submitRequest, newClientRequestId } from "./request-submission.js";
 import { subscribeConversation, subscribeConversationList } from "./realtime.js";
 
 const state = {
@@ -13,6 +13,7 @@ const state = {
   unsubscribeConv: null,
   unsubscribeList: null,
   sending: false,
+  pendingSubmission: null,
   rendered: new Set(),   // message ids already in DOM
   lastMessages: [],
 };
@@ -240,45 +241,84 @@ composer.addEventListener("submit", async (e) => {
     toast("Message is too long.", "warning"); return;
   }
 
-  state.sending = true;
-  sendBtn.disabled = true; sendLabel.textContent = "Sending…";
+  const conversationId = state.activeId;
+  const storageKey = `pending-submission:${conversationId}`;
+  let persisted = null;
+  try { persisted = JSON.parse(localStorage.getItem(storageKey) || "null"); } catch { persisted = null; }
 
-  // Optimistic user bubble
-  const tempId = `pending-${Date.now()}`;
-  const pendingNode = el("div", { class: "msg user" },
-    el("div", { class: "bubble" }, text),
-    el("div", { class: "msg-meta" }, el("span", { class: "delivery pending" }, "sending")),
-  );
-  document.getElementById("messages").append(pendingNode);
+  let pending = state.pendingSubmission;
+  if (!pending || pending.conversationId !== conversationId || pending.text !== text) {
+    if (persisted?.text === text && persisted?.clientRequestId) {
+      pending = { conversationId, text, clientRequestId: persisted.clientRequestId, node: null };
+    } else {
+      pending = { conversationId, text, clientRequestId: newClientRequestId(), node: null };
+    }
+  }
+  state.pendingSubmission = pending;
+  localStorage.setItem(storageKey, JSON.stringify({
+    text: pending.text,
+    clientRequestId: pending.clientRequestId,
+  }));
+
+  state.sending = true;
+  sendBtn.disabled = true;
+  sendLabel.textContent = "Sending…";
+
+  let pendingNode = pending.node;
+  if (!pendingNode || !pendingNode.isConnected) {
+    pendingNode = el("div", { class: "msg user" },
+      el("div", { class: "bubble" }, text),
+      el("div", { class: "msg-meta" }, el("span", { class: "delivery pending" }, "sending")),
+    );
+    document.getElementById("messages").append(pendingNode);
+    pending.node = pendingNode;
+  } else {
+    pendingNode.querySelector(".delivery").className = "delivery pending";
+    pendingNode.querySelector(".delivery").textContent = "sending";
+  }
+
   scrollToBottom();
   input.value = "";
   autosize(input);
-  localStorage.removeItem(`draft:${state.activeId}`);
+  localStorage.removeItem(`draft:${conversationId}`);
 
   try {
-    const res = await submitRequest({ conversationId: state.activeId, text });
-    pendingNode.querySelector(".delivery").className = `delivery ${res.delivery_status}`;
-    pendingNode.querySelector(".delivery").textContent = res.delivery_status;
+    const res = await submitRequest({
+      conversationId,
+      text,
+      clientRequestId: pending.clientRequestId,
+    });
 
-    if (res.delivery_status === "failed") {
-      toast("Message saved but the automation gateway could not be reached.", "warning");
+    pendingNode.remove();
+    state.pendingSubmission = null;
+    localStorage.removeItem(storageKey);
+
+    // Replace the optimistic bubble with authoritative persisted history.
+    const authoritative = await listMessages(conversationId);
+    if (state.activeId === conversationId) {
+      state.rendered = new Set();
+      document.getElementById("messages").innerHTML = "";
+      for (const message of authoritative) appendMessage(message);
     }
-    // Re-render to swap in authoritative record via realtime (may lag).
+
+    if (res.handoff_status !== "accepted") {
+      toast("Message saved. It is waiting for the automation gateway handoff.", "warning");
+    }
     refreshConversations();
   } catch (err) {
     console.error(err);
     pendingNode.querySelector(".delivery").className = "delivery failed";
     pendingNode.querySelector(".delivery").textContent = "failed";
     toast(userFacingError(err), "error");
-    // Restore draft for retry
     if (!input.value) input.value = text;
     autosize(input);
+    // Keep the same client_request_id for a retry of this exact submission.
   } finally {
     state.sending = false;
-    sendBtn.disabled = false; sendLabel.textContent = "Send";
+    sendBtn.disabled = false;
+    sendLabel.textContent = "Send";
   }
 });
-
 function userFacingError(err) {
   const m = String(err?.message || "");
   if (m === "session_expired") return "Your session has expired. Please sign in again.";

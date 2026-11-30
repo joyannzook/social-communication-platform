@@ -1,166 +1,66 @@
-# Activepieces Integration
+# Activepieces integration contract — website inbound
 
-## Inbound — SM-00C
+## Website submission
 
-Endpoint: `{{SM_00C_WEBHOOK_URL}}`
+Endpoint: `POST /functions/v1/website-inbound`
 
-Auth: `X-Webhook-Secret: {{SM_00C_WEBHOOK_SECRET}}`
+Authentication: Supabase user JWT in the Bearer header. The Edge Function verifies the JWT with Supabase Auth. The browser must not supply requester IDs, internal request IDs, external request IDs or route IDs.
 
-Envelope produced by `website-inbound`:
+Request body:
 
 ```json
 {
-  "schema_version": "1.0",
+  "conversation_id": "<conversation UUID>",
+  "client_request_id": "<stable client-generated UUID>",
+  "message": {
+    "text": "Please process this request.",
+    "format": "text"
+  }
+}
+```
+
+The client must persist and reuse the same `client_request_id` when retrying the same submission. Reusing the key with different text returns HTTP 409.
+
+## Durable normalized handoff to SM-00C
+
+```json
+{
+  "schema_version": "1.1.0",
   "event_type": "USER_MESSAGE",
-  "request_id": "<uuid>",
-  "client_request_id": "<website_message_id>",
+  "request_id": "<external_request_id>",
+  "external_request_id": "<same external_request_id>",
+  "internal_request_id": "<Supabase request UUID>",
+  "client_request_id": "<client UUID>",
   "origin": {
     "channel": "website",
     "receiver_flow": "SM-00C",
-    "requester_id": "<auth.users.id>",
-    "conversation_id": "<uuid>",
-    "provider_message_id": "<client_message_id>",
-    "route_id": "website:<uuid>"
+    "requester_id": "<verified auth user UUID>",
+    "conversation_id": "<conversation UUID>",
+    "provider_message_id": "web:<requester UUID>:<client UUID>",
+    "route_id": "<canonical communication route UUID>"
   },
   "message": { "text": "...", "format": "text" },
-  "received_at": "<ISO>"
+  "message_id": "<persisted website message UUID>",
+  "received_at": "<UTC ISO-8601 timestamp>"
 }
 ```
 
-## Outbound — SM-00C-OUT
+Compatibility rule: `request_id` remains the stable external identifier expected by the existing event-ingestion contract. `internal_request_id` is the Supabase UUID. SM-00C must preserve the external ID and provider message ID, and must acknowledge duplicate handoffs idempotently.
 
-Endpoint: `https://<project>.supabase.co/functions/v1/website-outbound`
+## Handoff semantics
 
-Auth: `X-Outbound-Secret: {{SM_00C_OUTBOUND_SECRET}}`
+- Website intake commits the message, shared request, canonical route and handoff row atomically.
+- The Edge Function may attempt immediate delivery after commit.
+- If the webhook is unavailable or not configured, the handoff remains queued.
+- Failed attempts are requeued with backoff; expired claims are recoverable.
+- Delivery is at-least-once. SM-00C must deduplicate on the stable external request/provider identifiers.
+- HTTP 2xx means SM-00C accepted the handoff. It does not mean the automation request completed.
+- A scheduled dispatcher is still required to drain queued retries when no new website submissions arrive; that is a later adapter/flow work package.
 
-Two accepted event shapes:
+## Outbound and clarification
 
-### Message delivery
+The existing `website-outbound` source is not certified for the approved request-specific route contract and must not be deployed or activated in its current form. SM-00C-OUT, exact outbound route validation, outbound message idempotency and website clarification handling remain subsequent implementation stages.
 
-```json
-{
-  "event_type": "MESSAGE",
-  "request_id": "<uuid>",
-  "conversation_id": "<uuid>",
-  "requester_id": "<uuid>",
-  "sender_type": "assistant",
-  "message": { "text": "...", "format": "text" }
-}
-```
+## Operational boundary
 
-### Status update
-
-The `status` value may be `processing`, `awaiting_clarification`,
-`completed`, or `failed`.
-
-```json
-{
-  "event_type": "STATUS_UPDATE",
-  "request_id": "<uuid>",
-  "route_id": "website:<uuid>",
-  "status": "processing"
-}
-```
-
-Multiple events may be combined in a single payload.
-
-## Rules
-
-- The website never calls SM-00 directly.
-- The website never constructs SM-01 payloads.
-- The route registry is authoritative — the outbound function rejects
-  envelopes whose requester_id does not match the conversation owner.
-- System and assistant messages are stored with sender_type in
-  `{assistant, system}` and are not re-forwarded to SM-00C.
-
----
-
-## Handover Notes
-
-### Status per feature
-
-| Feature | Implemented | Locally tested | Tested vs Supabase | Tested vs Activepieces | E2E |
-|---|---|---|---|---|---|
-| Auth (register/login/logout/reset) | ✅ | ✅ | ⏳ (needs project URL) | — | — |
-| Conversations + messages persistence | ✅ | ✅ | ⏳ | — | — |
-| Realtime message stream | ✅ | ✅ | ⏳ | — | — |
-| Inbound → SM-00C | ✅ | ✅ (stub) | ⏳ | ⏳ | ⏳ |
-| Outbound ← SM-00C-OUT | ✅ | ✅ | ⏳ | ⏳ | ⏳ |
-| Clarification display | ✅ | ✅ | ⏳ | ⏳ | ⏳ |
-| Status display | ✅ | ✅ | ⏳ | ⏳ | — |
-| RLS + two-user isolation | ✅ | ✅ (schema) | ⏳ | — | — |
-| Mobile layout | ✅ | ✅ | — | — | — |
-| In-app notifications | ✅ (data layer) | ✅ | ⏳ | — | — |
-
-`⏳` = awaiting real Supabase project URL, Activepieces SM-00C flows, and approval to test against production.
-
-### Awaiting external configuration
-
-1. `{{SUPABASE_PROJECT_URL}}`, `{{SUPABASE_PUBLIC_ANON_KEY}}` and project ID.
-2. `{{SM_00C_WEBHOOK_URL}}` + webhook secret after SM-00C flow is created.
-3. `{{SM_00C_OUTBOUND_SECRET}}` shared with the Activepieces outbound flow.
-4. Confirmation of the existing `sm_communication_routes` schema so we can
-   replace `sm_website_routes` with the authoritative registry.
-5. Confirmation of real request-state values in the existing DB to align
-   the `statusLabel` mapping in `js/ui.js`.
-6. Deployment domain (`{{WEBSITE_BASE_URL}}`) + Supabase Auth redirect URLs.
-
-### Known limitations / extension points
-
-- **Attachment support**: composer is text-only in this build (spec marks
-  attachments as optional). Adding them requires a Supabase Storage bucket
-  + `message_format` extension + composer UI.
-- **Polling fallback**: realtime only in this build. If RLS/realtime on the
-  existing schema is incompatible, `js/realtime.js` can be swapped for an
-  authenticated polling loop against `messages` — no other file changes.
-- **Conversation rename UI**: RPC `renameConversation` is present; UI hook is
-  intentionally minimal (double-click title, if needed).
-- **`sm_website_routes` reconciliation**: see `docs/DATABASE.md`.
-
-### Deployment instructions
-
-1. Create Supabase project; run `supabase db push`.
-2. `supabase secrets set SM_00C_WEBHOOK_URL=... SM_00C_WEBHOOK_SECRET=... SM_00C_OUTBOUND_SECRET=...`
-3. `supabase functions deploy website-inbound website-outbound --no-verify-jwt`
-   (outbound must be reachable by Activepieces; inbound can also use
-   `--no-verify-jwt` because it validates the caller itself via
-   `auth.getUser()`).
-4. Copy `js/config.example.js` → `js/config.js` and fill public values.
-5. Deploy static site to any host (Netlify / Cloudflare Pages / S3).
-6. In Supabase Auth settings set `Site URL = {{WEBSITE_BASE_URL}}` and add
-   `{{WEBSITE_BASE_URL}}/login.html` to redirect URLs.
-7. Configure the Activepieces SM-00C-OUT flow to `POST` to
-   `https://<project>.supabase.co/functions/v1/website-outbound` with the
-   `X-Outbound-Secret` header.
-
----
-
-## How this satisfies the build directives
-
-- **No new automation engine** — the website only forwards envelopes to
-  `SM-00C` and receives from `SM-00C-OUT`.
-- **Request identity** — `request_id` is generated once in `website-inbound`,
-  stored in `website_requests`, and never regenerated. It is preserved through
-  the outbound envelope and used for idempotency.
-- **Route identity** — `route_id` is created via
-  `sm_website_get_or_create_route` and stored on `conversations`; the outbound
-  function resolves the conversation **from** the route, not from the body.
-- **No second registry** — `sm_website_routes` is called out as interim and
-  the RPC is the single integration point for replacing it with
-  `sm_communication_routes`.
-- **User isolation** — RLS on every table plus a backend ownership assertion
-  in both edge functions, verified explicitly before any insert/update.
-- **Session expiry** — `callEdge()` and `requireSession()` redirect to login
-  on 401/missing session.
-- **Secrets stay server-side** — the browser never sees
-  `SM_00C_WEBHOOK_SECRET` or `SM_00C_OUTBOUND_SECRET`; they live only in
-  Supabase secrets.
-- **Safe rendering** — all message rendering uses `textContent` via `el()`;
-  no `innerHTML` for user content.
-- **Double submit prevention** — Send is disabled during submission; edge
-  function enforces idempotency on `(conversation_id, client_message_id)`.
-- **Graceful offline** — connection banner shown on realtime disconnection;
-  draft text is preserved in `localStorage` per conversation.
-- **System messages cannot re-enter** — the inbound endpoint only accepts
-  `sender_type = 'user'` via authenticated submission; assistant/system rows
-  are insert-only from the outbound function.
+No production migration, Edge Function deployment, Activepieces flow creation/activation, Render deployment or social-media action is performed by this branch change.
