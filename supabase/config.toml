@@ -5,9 +5,12 @@ project_id = "mdnymgzqfzqywjhftlwv"
 [functions.website-inbound]
 verify_jwt = false
 
-# These internal endpoints are gateway-protected and additionally require
-# the service_role JWT used by the trusted Activepieces Supabase connection.
+# Internal endpoints are gateway-protected and additionally require the
+# service_role JWT used by the trusted Activepieces Supabase connection.
 [functions.website-inbound-dispatch]
+verify_jwt = true
+
+[functions.website-enqueue-outbound]
 verify_jwt = true
 
 [functions.website-outbound]
