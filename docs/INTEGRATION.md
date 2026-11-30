@@ -21,15 +21,25 @@ HTTP 202 means the message, shared request, canonical route and durable handoff 
 
 ## Inbound handoff dispatcher
 
-Endpoint: `POST /functions/v1/website-inbound-dispatch`
+Claim endpoint: `POST /functions/v1/website-inbound-dispatch`
 
 - Supabase gateway JWT verification is enabled; the handler additionally requires a `service_role` JWT.
 - The Activepieces scheduled worker calls this endpoint with `{"limit":10}`.
 - It claims rows through `sm_website_claim_inbound_handoff` and returns `worker` plus a `handoffs[]` list.
-- For each item, Activepieces POSTs `{handoff_id, worker, handoff_payload}` to the existing SM-00C Catch Webhook URL.
-- SM-00C independently verifies the current lease and the exact stored payload against Supabase before processing.
+- Activepieces loops over the batch and POSTs `{handoff_id, worker, handoff_payload}` to the existing SM-00C Catch Webhook URL.
+- SM-00C independently verifies the current lease and exact stored payload against Supabase before processing.
 - On gateway 2xx, Activepieces calls `sm_website_finish_inbound_handoff` with `p_accepted=true`; on error it calls the same RPC with `p_accepted=false` and error metadata.
-- Delivery is at-least-once; the stable external request/provider identifiers must be preserved by SM-00C. A 2xx means gateway acceptance only.
+- Delivery is at-least-once; stable external request/provider identifiers must be preserved by SM-00C. A 2xx means gateway acceptance only.
+
+## Clarification reply enqueue
+
+Endpoint: `POST /functions/v1/website-enqueue-outbound`
+
+- Called by SM-00C after it verifies the exact claimed handoff and determines that clarification or a failure response is needed.
+- Requires the service_role JWT from the trusted Activepieces Supabase connection.
+- Input: `handoff_id`, `worker`, `message_text`, and a status of `awaiting_clarification` or `failed`.
+- It checks the live claim lease, canonical website route and matching website request before inserting an idempotent row into the existing `sm_outbound_queue`.
+- It does not create a second queue or accept browser-supplied route/owner IDs.
 
 ## Website outbound (SM-00C-OUT)
 
@@ -51,4 +61,4 @@ Per-item endpoint: `POST /functions/v1/website-outbound`
 
 All privileged endpoints use the existing Supabase service_role connection from the dedicated Activepieces project. No service key belongs in browser code or the public repository. The public website inbound endpoint derives its owner from a verified user JWT.
 
-The three scheduled/entry flows remain separate from the shared request ledger, canonical route registry and outbound queue. The Activepieces dispatcher is responsible for settlement after each item. A mock test, empty-queue test or HTTP 202 alone is not an end-to-end pass.
+The three scheduled/entry flows remain separate from the shared request ledger, canonical route registry and outbound queue. Activepieces is responsible for per-item delivery and settlement. A mock test, empty-queue test or HTTP 202 alone is not an end-to-end pass.
