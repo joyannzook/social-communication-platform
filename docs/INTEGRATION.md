@@ -1,10 +1,10 @@
-# Activepieces integration contract — website communication
+# Website communication integration contract
 
-## Website inbound (SM-00C)
+## Inbound browser intake
 
 Endpoint: `POST /functions/v1/website-inbound`
 
-Authentication: Supabase user JWT in the Bearer header. The Edge Function verifies the JWT with Supabase Auth. The browser must not supply requester IDs, internal request IDs, external request IDs or route IDs.
+Authentication: Supabase user JWT in the Bearer header. The handler verifies the token with Supabase Auth. The browser must not send requester IDs, internal request IDs, external request IDs or route IDs.
 
 Request body:
 
@@ -16,72 +16,55 @@ Request body:
 }
 ```
 
-The client must persist and reuse the same `client_request_id` when retrying the same submission. Reusing the key with different text or conversation returns HTTP 409.
+The client must persist and reuse the same `client_request_id` when retrying the same submission. Reusing the key with different text or a different conversation returns HTTP 409.
 
-The response is HTTP 202 after the database transaction commits. It means the message and durable handoff have been stored; it does not mean SM-00C or downstream automation has accepted or completed the request.
+HTTP 202 means the user message, shared request, canonical website route and durable handoff were committed. It does not mean downstream automation has completed.
 
-## Durable normalized handoff
-
-The database creates the request, route, message and handoff atomically. The dispatcher sends this stored envelope to the configured SM-00C webhook:
-
-```json
-{
-  "schema_version": "1.1.0",
-  "event_type": "USER_MESSAGE",
-  "request_id": "<external_request_id>",
-  "external_request_id": "<same external_request_id>",
-  "internal_request_id": "<Supabase request UUID>",
-  "client_request_id": "<client UUID>",
-  "origin": {
-    "channel": "website",
-    "receiver_flow": "SM-00C",
-    "requester_id": "<verified Auth user UUID>",
-    "conversation_id": "<conversation UUID>",
-    "provider_message_id": "web:<requester UUID>:<client UUID>",
-    "route_id": "<canonical communication route UUID>"
-  },
-  "message": { "text": "...", "format": "text" },
-  "message_id": "<persisted website message UUID>",
-  "received_at": "<UTC ISO-8601 timestamp>"
-}
-```
-
-Compatibility rule: `request_id` remains the stable external identifier expected by the existing event-ingestion contract. `internal_request_id` is the Supabase UUID. SM-00C must preserve the external ID and provider message ID, and acknowledge duplicate handoffs idempotently.
-
-## Independent inbound dispatcher
+## Inbound dispatcher and SM-00C
 
 Endpoint: `POST /functions/v1/website-inbound-dispatch`
 
-- Called by a scheduled Activepieces dispatcher flow; do not call it from a browser.
-- Requires `X-Dispatch-Secret`, validated against `SM_00C_DISPATCH_SECRET`.
-- Optional body: `{"limit":10}` (1–25).
-- Claims rows through `sm_website_claim_inbound_handoff`, sends each stored payload to `SM_00C_WEBHOOK_URL` with `X-Webhook-Secret: SM_00C_WEBHOOK_SECRET`, then records acceptance/retry through `sm_website_finish_inbound_handoff`.
-- Delivery is at-least-once. SM-00C must deduplicate by stable external request/provider identifiers.
-- A 2xx response from SM-00C means accepted by the gateway only.
-- Failed attempts use database backoff; expired claims are recoverable. No new request or route is created on retry.
+Authentication: Supabase gateway-verified service_role JWT. Activepieces invokes this function from its scheduled dispatcher flow using the existing Supabase connection.
 
-Suggested Activepieces schedule: one lightweight tick every minute, limit 10. The flow should call the dispatcher only and record counts; it must not independently create or mutate request/route rows.
+The dispatcher:
+1. Claims due rows with `sm_website_claim_inbound_handoff`.
+2. Reads the private synchronous Activepieces webhook URL from `sm_website_integration_config`.
+3. Sends `{handoff_id, worker, handoff_payload}` to the SM-00C `/sync` webhook.
+4. Records gateway acceptance or retry through `sm_website_finish_inbound_handoff`.
 
-## Website outbound (SM-00C-OUT)
+SM-00C verifies the handoff ID, active claim owner, route, request, conversation, message and payload against Supabase before interpreting the message. It preserves the stable website `client_request_id` and sends a validated canonical request to the existing SM-01 webhook.
+
+A gateway 2xx means the request was accepted by SM-00C/SM-01 or a clarification was durably queued; it does not mean the downstream media task completed.
+
+## Clarification and invalid request replies
+
+SM-00C calls `POST /functions/v1/website-enqueue-outbound` with the handoff ID, claim worker, message text and status. The function independently loads the claimed handoff and verifies its canonical website request and route before idempotently inserting a website row into the existing `sm_outbound_queue`.
+
+The idempotency key is stable per website client request and reply status. The website queue uses the existing outbound queue; no parallel outbound queue is created.
+
+## Website outbound delivery
 
 Endpoint: `POST /functions/v1/website-outbound`
 
-Authentication: `X-Outbound-Secret: SM_00C_OUTBOUND_SECRET`. The flow sends only:
+Authentication: gateway-verified service_role JWT. The function receives only `{ "outbound_id": "<claimed queue UUID>" }`, then independently loads and validates:
+- queue channel is `website`;
+- the queue row is currently claimed/sending and the claim has not expired;
+- the canonical route belongs to the same request and is website-originated;
+- the website request has the same owner, conversation and route.
 
-```json
-{ "outbound_id": "<claimed sm_outbound_queue UUID>" }
-```
+The function inserts an inbox message idempotently using the unique `messages.outbound_id` constraint. It creates an idempotent notification for `completed`, `failed`, or `awaiting_clarification` status updates.
 
-The function loads the queue row itself and requires:
-- `channel = website`;
-- queue row is currently claimed/sending and its claim has not expired;
-- the canonical route is active, website-originated and tied to the same request;
-- the website request has the same requester, conversation and route as that canonical route.
+## Outbound dispatcher
 
-Accepted `message_payload` shape is either `{"text":"...","format":"text"}` or `{"message":{"text":"...","format":"text"}}`. Optional `status` values are limited to `completed`, `failed`, and `awaiting_clarification`. The function inserts an inbox message idempotently using the unique `messages.outbound_id` constraint and writes an idempotent notification for impactful status changes. The Activepieces flow remains responsible for finishing the claimed outbound queue item through the existing outbound lifecycle.
+Endpoint: `POST /functions/v1/website-outbound-dispatch`
 
-The outbound queue and route registry remain the existing shared tables; no parallel queue or registry is introduced.
+Authentication: gateway-verified service_role JWT. The function:
+1. Calls `sm_website_claim_outbound`, which recovers expired website claims and then uses the shared channel-scoped claim function.
+2. Calls `website-outbound` for each claimed website item.
+3. Finishes the existing queue item through `sm_finish_outbound`, retrying failures with the existing exponential backoff.
+
+Only the website channel is claimed by this dispatcher. WhatsApp and ntfy queues are untouched.
 
 ## Operational boundary
 
-This branch contains source/configuration only. It does not deploy Edge Functions, set production secrets, create or activate Activepieces flows, merge branches, or deploy Render.
+The Edge Functions are deployed. The inbound gateway flow is published/enabled. The inbound and outbound scheduled Activepieces worker flows are validated but currently disabled because the connected Activepieces project has exhausted its credits. No production end-to-end handoff test has passed yet. A mock/empty-queue run is not an end-to-end pass.
