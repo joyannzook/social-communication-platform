@@ -19,7 +19,8 @@ function headersFor(origin: string | null): Record<string, string> {
     "Content-Type": "application/json",
     "Cache-Control": "no-store",
   };
-  if (origin && allowedOrigins.includes(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (!allowedOrigins.length) headers["Access-Control-Allow-Origin"] = "*";
+  else if (origin && allowedOrigins.includes(origin)) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
@@ -43,7 +44,7 @@ function readKey(name: string, legacyName: string): string {
 
 serve(async (req) => {
   const origin = req.headers.get("Origin");
-  if (origin && !allowedOrigins.includes(origin)) return json({ error: "origin_not_allowed" }, 403, null);
+  if (origin && allowedOrigins.length && !allowedOrigins.includes(origin)) return json({ error: "origin_not_allowed" }, 403, null);
   if (req.method === "OPTIONS") return new Response("ok", { status: 204, headers: headersFor(origin) });
   if (req.method !== "POST") return json({ error: "method_not_allowed" }, 405, origin);
 
