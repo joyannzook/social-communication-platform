@@ -6,7 +6,10 @@ import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const ALLOWED_STATUS = new Set(["completed", "failed", "awaiting_clarification"]);
+const ALLOWED_STATUS = new Set([
+  "processing", "awaiting_clarification", "completed",
+  "partially_completed", "failed",
+]);
 
 function json(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -143,6 +146,8 @@ serve(async (req) => {
         idempotency_key: `website-outbound:${queue.outbound_id}:${status}`,
         type: status,
         title: status === "completed" ? "Request completed"
+          : status === "partially_completed" ? "Request partially completed"
+          : status === "processing" ? "Request update"
           : status === "failed" ? "Request failed" : "Clarification needed",
         body: messageText || null,
       }, { onConflict: "requester_id,idempotency_key", ignoreDuplicates: true });
