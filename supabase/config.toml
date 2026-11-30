@@ -4,10 +4,15 @@ project_id = "mdnymgzqfzqywjhftlwv"
 [functions.website-inbound]
 verify_jwt = false
 
-# Service-to-service functions require a gateway-verified service_role JWT,
-# then enforce the role claim again inside the handler.
+# These service-to-service functions require a gateway-verified service_role JWT.
 [functions.website-inbound-dispatch]
 verify_jwt = true
 
+[functions.website-enqueue-outbound]
+verify_jwt = true
+
 [functions.website-outbound]
+verify_jwt = true
+
+[functions.website-outbound-dispatch]
 verify_jwt = true
