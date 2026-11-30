@@ -1,11 +1,13 @@
 // Website inbound adapter (SM-00C).
-// Authenticates the user, atomically persists the submission, then attempts
-// at-least-once delivery from the durable handoff table to Activepieces.
+// Verifies the signed-in user and atomically persists the message, request,
+// canonical route and durable handoff. Delivery is performed only by the
+// independent website-inbound-dispatch worker.
 
 import { serve } from "https://deno.land/std@0.208.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const MAX_LEN = 8000;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const allowedOrigins = (Deno.env.get("WEBSITE_ALLOWED_ORIGINS") ?? "")
   .split(",").map((value) => value.trim()).filter(Boolean);
 
@@ -15,6 +17,7 @@ function headersFor(origin: string | null): Record<string, string> {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
     "Content-Type": "application/json",
+    "Cache-Control": "no-store",
   };
   if (origin && allowedOrigins.includes(origin)) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
@@ -22,6 +25,20 @@ function headersFor(origin: string | null): Record<string, string> {
 
 function json(data: unknown, status = 200, origin: string | null = null) {
   return new Response(JSON.stringify(data), { status, headers: headersFor(origin) });
+}
+
+function readKey(name: string, legacyName: string): string {
+  const raw = Deno.env.get(name);
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      const value = parsed?.default;
+      if (typeof value === "string" && value) return value;
+    } catch {
+      // Fall through to the legacy environment variable.
+    }
+  }
+  return Deno.env.get(legacyName) ?? "";
 }
 
 serve(async (req) => {
@@ -35,37 +52,38 @@ serve(async (req) => {
     const tokenMatch = authorization.match(/^Bearer\s+(.+)$/i);
     if (!tokenMatch) return json({ error: "unauthorized" }, 401, origin);
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-    if (!supabaseUrl || !anonKey || !serviceKey) {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const publishableKey = readKey("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
+    const secretKey = readKey("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
+    if (!supabaseUrl || !publishableKey || !secretKey) {
       return json({ error: "server_configuration_error" }, 500, origin);
     }
 
-    const userClient = createClient(supabaseUrl, anonKey, {
+    const userClient = createClient(supabaseUrl, publishableKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
     const { data: authData, error: authError } = await userClient.auth.getUser(tokenMatch[1]);
     if (authError || !authData.user) return json({ error: "unauthorized" }, 401, origin);
 
+    const contentLength = Number(req.headers.get("Content-Length") ?? "0");
+    if (contentLength > 16_384) return json({ error: "payload_too_large" }, 413, origin);
     const body = await req.json().catch(() => null);
     const conversationId = typeof body?.conversation_id === "string" ? body.conversation_id : "";
     const clientRequestId = typeof body?.client_request_id === "string" ? body.client_request_id : "";
     const messageText = typeof body?.message?.text === "string" ? body.message.text.trim() : "";
     const messageFormat = body?.message?.format ?? "text";
 
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(conversationId)
-      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientRequestId)
+    if (!UUID_RE.test(conversationId) || !UUID_RE.test(clientRequestId)
       || !messageText || messageFormat !== "text") {
       return json({ error: "invalid_payload" }, 400, origin);
     }
     if (messageText.length > MAX_LEN) return json({ error: "message_too_long" }, 400, origin);
 
-    const admin = createClient(supabaseUrl, serviceKey, {
+    const admin = createClient(supabaseUrl, secretKey, {
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
 
-    // One database transaction creates/retrieves request, route, message and handoff.
+    // The verified Auth user ID is authoritative; browser-supplied owner IDs are ignored.
     const { data: accepted, error: acceptError } = await admin.rpc("sm_website_accept_message", {
       p_requester_id: authData.user.id,
       p_conversation_id: conversationId,
@@ -86,64 +104,15 @@ serve(async (req) => {
       return json({ error: "intake_failed" }, 500, origin);
     }
 
-    const webhookUrl = Deno.env.get("SM_00C_WEBHOOK_URL");
-    const webhookSecret = Deno.env.get("SM_00C_WEBHOOK_SECRET");
-    const acceptedHandoffs = new Set<string>();
-
-    // If the gateway is not configured yet, leave the durable handoff queued.
-    // A scheduled dispatcher can later drain the same table without resubmitting the message.
-    if (webhookUrl && webhookSecret) {
-      const worker = `website-inbound:${crypto.randomUUID()}`;
-      const { data: claimed, error: claimError } = await admin.rpc("sm_website_claim_inbound_handoff", {
-        p_worker: worker,
-        p_limit: 10,
-        p_lease_seconds: 90,
-      });
-
-      if (claimError) {
-        console.error("website_handoff_claim_failed", claimError.message);
-      } else {
-        for (const handoff of (claimed ?? [])) {
-          let wasAccepted = false;
-          let errorPayload: Record<string, unknown> | null = null;
-          try {
-            const response = await fetch(webhookUrl, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-                "X-Webhook-Secret": webhookSecret,
-              },
-              body: JSON.stringify(handoff.handoff_payload),
-              signal: AbortSignal.timeout(15000),
-            });
-            wasAccepted = response.ok;
-            if (!response.ok) errorPayload = { code: "gateway_http_error", status: response.status };
-          } catch (error) {
-            errorPayload = { code: "gateway_network_error" };
-          }
-
-          const { error: finishError } = await admin.rpc("sm_website_finish_inbound_handoff", {
-            p_handoff_id: handoff.handoff_id,
-            p_worker: worker,
-            p_accepted: wasAccepted,
-            p_error: errorPayload,
-          });
-          if (finishError) {
-            console.error("website_handoff_finish_failed", finishError.message);
-          } else if (wasAccepted) {
-            acceptedHandoffs.add(handoff.handoff_id);
-          }
-        }
-      }
-    }
-
-    const isAccepted = acceptedHandoffs.has(accepted.handoff_id);
+    // Intake success means durably stored, not delivered to the automation gateway.
     return json({
       message_id: accepted.message_id,
       request_id: accepted.request_id,
+      external_request_id: accepted.external_request_id,
+      route_id: accepted.route_id,
       handoff_id: accepted.handoff_id,
-      handoff_status: isAccepted ? "accepted" : accepted.handoff_status,
-      delivery_status: isAccepted ? "submitted" : accepted.delivery_status,
+      handoff_status: accepted.handoff_status,
+      delivery_status: accepted.delivery_status,
       duplicate: accepted.duplicate,
     }, 202, origin);
   } catch (error) {
