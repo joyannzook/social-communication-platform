@@ -30,3 +30,4 @@ jobs:
           deno check supabase/functions/website-enqueue-outbound/index.ts
           deno check supabase/functions/website-outbound/index.ts
           deno check supabase/functions/website-outbound-dispatch/index.ts
+          deno check supabase/functions/sm-listener-ingest/index.ts
