@@ -20,6 +20,18 @@ function safeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+// Supabase's gateway validates the JWT signature when verify_jwt=true.
+function isServiceRoleRequest(req: Request): boolean {
+  const token = (req.headers.get("Authorization") ?? "").replace(/^Bearer\\s+/i, "");
+  const payload = token.split(".")[1];
+  if (!payload) return false;
+  try {
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const decoded = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="));
+    return JSON.parse(decoded)?.role === "service_role";
+  } catch { return false; }
+}
+
 function readSecretKey(): string {
   const raw = Deno.env.get("SUPABASE_SECRET_KEYS");
   if (raw) {
@@ -34,19 +46,11 @@ function readSecretKey(): string {
 serve(async (req) => {
   if (req.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405);
 
-  const expected = Deno.env.get("SM_00C_DISPATCH_SECRET") ?? "";
-  const supplied = req.headers.get("X-Dispatch-Secret") ?? "";
-  if (expected.length < 32 || !safeEqual(supplied, expected)) {
-    return json({ ok: false, error: "unauthorized" }, 401);
-  }
+  if (!isServiceRoleRequest(req)) return json({ ok: false, error: "service_role_required" }, 403);
 
-  const webhookUrl = Deno.env.get("SM_00C_WEBHOOK_URL") ?? "";
-  const webhookSecret = Deno.env.get("SM_00C_WEBHOOK_SECRET") ?? "";
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const secretKey = readSecretKey();
-  if (!webhookUrl || !webhookSecret || !supabaseUrl || !secretKey) {
-    return json({ ok: false, error: "server_configuration_error" }, 500);
-  }
+  if (!supabaseUrl || !secretKey) return json({ ok: false, error: "server_configuration_error" }, 500);
 
   let limit = 10;
   try {
@@ -60,6 +64,16 @@ serve(async (req) => {
   const admin = createClient(supabaseUrl, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
+  const { data: config, error: configError } = await admin
+    .from("sm_website_integration_config")
+    .select("inbound_webhook_url")
+    .eq("config_key", "primary")
+    .maybeSingle();
+  if (configError || !config?.inbound_webhook_url) {
+    console.error("website_dispatch_config_missing", configError?.message ?? "no_config_row");
+    return json({ ok: false, error: "dispatch_config_missing" }, 503);
+  }
+  const webhookUrl = String(config.inbound_webhook_url);
   const worker = `website-inbound-dispatch:${crypto.randomUUID()}`;
   const { data: claimed, error: claimError } = await admin.rpc("sm_website_claim_inbound_handoff", {
     p_worker: worker,
@@ -80,11 +94,12 @@ serve(async (req) => {
     try {
       const response = await fetch(webhookUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Webhook-Secret": webhookSecret,
-        },
-        body: JSON.stringify(handoff.handoff_payload),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          handoff_id: handoff.handoff_id,
+          worker,
+          handoff_payload: handoff.handoff_payload,
+        }),
         signal: AbortSignal.timeout(15_000),
       });
       accepted = response.ok;
