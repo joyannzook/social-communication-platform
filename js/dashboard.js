@@ -169,14 +169,57 @@ const input = document.getElementById("composer-input");
 const sendBtn = document.getElementById("send-btn");
 const sendLabel = document.getElementById("send-label");
 
-function autosize(ta) {
-  ta.style.height = "auto";
-  ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
+// Keep the app's visible height synchronized with the on-screen viewport.
+// Mobile browsers shrink VisualViewport when the software keyboard opens.
+const visualViewport = window.visualViewport;
+
+function syncVisualViewport() {
+  if (!visualViewport) return;
+  const height = Math.max(0, visualViewport.height);
+  const offsetTop = Math.max(0, visualViewport.offsetTop);
+  document.documentElement.style.setProperty("--visual-viewport-height", `${height}px`);
+  document.documentElement.style.setProperty("--visual-viewport-offset-top", `${offsetTop}px`);
 }
+
+function refreshComposerLayout() {
+  syncVisualViewport();
+  // Let the browser finish its viewport/layout update before measuring the textarea.
+  window.requestAnimationFrame(() => {
+    autosize(input);
+  });
+}
+
+if (visualViewport) {
+  visualViewport.addEventListener("resize", refreshComposerLayout);
+  visualViewport.addEventListener("scroll", syncVisualViewport);
+}
+window.addEventListener("resize", refreshComposerLayout);
+window.addEventListener("orientationchange", () => {
+  window.requestAnimationFrame(refreshComposerLayout);
+});
+
+function autosize(ta) {
+  const viewportHeight = visualViewport?.height || window.innerHeight;
+  const maxHeight = Math.max(112, Math.min(220, Math.floor(viewportHeight * 0.32)));
+  ta.style.height = "auto";
+  ta.style.height = Math.min(ta.scrollHeight, maxHeight) + "px";
+  ta.style.overflowY = ta.scrollHeight > maxHeight ? "auto" : "hidden";
+}
+
+syncVisualViewport();
 
 input.addEventListener("input", () => {
   autosize(input);
   if (state.activeId) localStorage.setItem(`draft:${state.activeId}`, input.value);
+});
+
+// Reposition the composer immediately on focus, not only after the first keystroke.
+input.addEventListener("focus", () => {
+  refreshComposerLayout();
+  window.requestAnimationFrame(() => {
+    syncVisualViewport();
+    autosize(input);
+  });
 });
 
 input.addEventListener("keydown", (e) => {
