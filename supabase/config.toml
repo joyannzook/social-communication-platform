@@ -1,5 +1,12 @@
 project_id = "mdnymgzqfzqywjhftlwv"
 
+# Existing token-authenticated Activepieces listener endpoints.
+[functions.sm-listener-ingest]
+verify_jwt = false
+
+[functions.sm-listener-control]
+verify_jwt = false
+
 # Browser JWT is verified inside the handler after CORS preflight is answered.
 [functions.website-inbound]
 verify_jwt = false
