@@ -1,51 +1,66 @@
-# Website communication test plan
+# Website communication test plan and current test evidence
 
-This plan is for local/non-production validation. It is not evidence that the functions have been deployed or that an end-to-end request has passed.
+This document distinguishes validation, empty-queue tests and real end-to-end acceptance.
 
 ## Static and configuration checks
 
-- Confirm all three function entrypoints type-check under the pinned Supabase/Deno toolchain.
-- Confirm `website-inbound` is reachable only with a valid Supabase user JWT; invalid, expired and missing JWTs must return 401.
-- Confirm CORS accepts only the exact configured website origins and rejects an unlisted origin.
-- Confirm the two service-to-service functions reject missing, short, incorrect and replayed-invalid shared secrets.
-- Confirm no service-role/secret key appears in browser assets, committed configuration, logs or response bodies.
+- [x] Activepieces folder validation: all three website communication flows and their connections validate.
+- [x] SM-00C inbound gateway: 12/12 steps valid.
+- [x] SM-00C-OUT outbound worker: 2-step scheduled Edge Function wrapper validates.
+- [x] SM-00C inbound dispatcher: 2-step scheduled Edge Function wrapper validates.
+- [ ] Deno local compile/typecheck: Deno is not installed in the available execution environment.
+- [ ] Exact production website CORS allowlist: pending the website's final hosting origin.
+
+## Completed runtime checks
+
+- [x] Inbound dispatcher Edge Function called from Activepieces with an empty production queue: HTTP 200, zero claimed, zero accepted.
+- [x] Outbound dispatcher Edge Function called from Activepieces with an empty production queue: HTTP 200, zero claimed, zero delivered.
+- [x] Service-role JWT authentication succeeded for both dispatcher functions through the connected Supabase Activepieces connection.
+- [ ] Invalid/missing user JWT rejection test.
+- [ ] Invalid/mismatched handoff rejection test.
+- [ ] Synthetic authenticated website message through SM-00C and SM-01.
+- [ ] Synthetic clarification enqueue and website outbound inbox delivery.
+- [ ] Duplicate handoff/idempotency test.
+- [ ] Retry, expired-lease recovery and dead-letter tests.
+- [ ] Realtime notification and message history verification.
+
+## Activepieces execution blocker
+
+The connected social automation Activepieces project returned `Out of credits` when attempting a further one-shot Supabase action. The two scheduled worker flows are therefore left disabled. Do not mark end-to-end acceptance as passed until Activepieces can execute runs again.
 
 ## Inbound intake
 
-1. Create a test Auth user and an owned conversation.
+1. Create a disposable Auth user and an owned conversation.
 2. Submit a valid text message with a stable client UUID.
 3. Verify exactly one shared request, website route, website message and inbound handoff are created.
 4. Repeat the exact same submission with the same client UUID; verify the same IDs are returned and row counts do not increase.
 5. Reuse the client UUID with different text or a different conversation; expect HTTP 409 and no additional rows.
 6. Try another user's conversation; expect HTTP 403.
-7. Test empty, malformed UUID, non-text format, oversized body and oversized message; expect 400/413 and no rows.
+7. Test empty, malformed UUID, non-text format and oversized body/message; expect 400/413 and no rows.
 
 ## Dispatcher and retry lifecycle
 
-1. With the SM-00C webhook unavailable, run the dispatcher and verify the handoff is requeued with a future `available_at` and error metadata.
-2. Restore a test webhook that records the stable external request/provider IDs and returns 2xx.
-3. Run the dispatcher; verify the handoff becomes accepted and the website message becomes submitted.
-4. Run it again; verify accepted rows are not resent.
-5. Simulate a worker crash after claim; wait for lease expiry and verify the next claim recovers the row.
-6. Simulate repeated gateway failures through max attempts; verify dead-letter state and message failed state.
-7. Send concurrent dispatcher calls; verify `FOR UPDATE SKIP LOCKED` prevents the same live lease being claimed twice.
+1. With SM-00C available, run the scheduled dispatcher and verify the claimed handoff reaches SM-00C.
+2. Verify the stable external request/client IDs and canonical route reach SM-01.
+3. Simulate gateway failures; verify backoff, lease recovery and dead-letter after max attempts.
+4. Run concurrent dispatchers; verify the database claim function prevents simultaneous active leases.
 
 ## Outbound route validation
 
-1. Create a claimed website outbound queue item with a matching active route and website request.
-2. Call with only the outbound UUID; verify one inbox message and the exact owner/conversation/request/route relationship.
+1. Create a claimed website outbound queue item with a matching route and website request.
+2. Call with only the outbound UUID; verify one inbox message and correct owner/conversation/request/route.
 3. Retry the same outbound UUID; verify no duplicate message or notification.
-4. Try a WhatsApp/ntfy queue item, wrong route, wrong request, missing website request, expired claim and unclaimed item; each must be rejected without an inbox write.
-5. Test text-only, status-only and text-plus-status payloads.
+4. Try a non-website queue item, wrong route, wrong request, missing website request, expired claim and unclaimed item; each must be rejected without an inbox write.
+5. Verify successful delivery marks the queue item sent; failure requeues with backoff.
 6. Verify a final reply for a closed-but-valid website route is still inserted if its queue item was claimed before route closure.
 
 ## End-to-end acceptance gate
 
-Only after the Edge Functions and the corresponding Activepieces flows are deployed/configured should an authenticated test account submit a website message. Confirm the same external request ID, route ID and message ID through:
+Only after Activepieces scheduled workers are enabled should an authenticated test account submit a website message. Confirm the same IDs through:
 - website UI;
 - Supabase message/request/route/handoff rows;
-- SM-00C ingress;
-- existing SM-00 and SM-01 processing;
+- SM-00C inbound;
+- existing SM-00/SM-01 processing;
 - website outbound queue;
 - SM-00C-OUT;
 - browser Realtime update and history reload.
