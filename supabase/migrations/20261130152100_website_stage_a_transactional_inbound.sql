@@ -153,6 +153,7 @@ begin
 end;
 $$;
 revoke all on function public.sm_website_touch_updated_at() from public, anon, authenticated;
+grant execute on function public.sm_website_touch_updated_at() to authenticated, service_role;
 create trigger website_conversations_touch before update on public.conversations
   for each row execute function public.sm_website_touch_updated_at();
 create trigger website_requests_touch before update on public.website_requests

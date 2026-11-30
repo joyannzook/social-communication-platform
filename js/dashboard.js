@@ -316,6 +316,7 @@ composer.addEventListener("submit", async (e) => {
     pendingNode.querySelector(".delivery").textContent = "failed";
     toast(userFacingError(err), "error");
     if (!input.value) input.value = text;
+    localStorage.setItem(`draft:${conversationId}`, text);
     autosize(input);
     // Keep the same client_request_id for a retry of this exact submission.
   } finally {
