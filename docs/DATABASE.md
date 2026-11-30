@@ -37,8 +37,8 @@ Authenticated users can read only their own conversations, messages, website req
 ## Migrations
 
 - `20261130221125_website_stage_a_transactional_inbound`: website tables, RLS, transactional intake, durable inbound handoff and Realtime publication.
-- `20261130230000_website_dispatch_config`: private inbound dispatcher configuration.
-- `20261130231000_website_outbound_claim_recovery`: website-only expired-lease recovery and claim wrapper.
+- `20261130223922_website_dispatch_config`: private inbound dispatcher configuration.
+- `20261130224327_website_outbound_claim_recovery`: website-only expired-lease recovery and claim wrapper.
 
 ## Deployment status
 
