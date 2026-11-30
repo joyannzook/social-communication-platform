@@ -39,6 +39,7 @@ export function statusLabel(status) {
     awaiting_clarification: "Awaiting clarification",
     awaiting_approval: "Awaiting your approval",
     completed: "Completed",
+    partially_completed: "Partially completed",
     failed: "Failed",
     cancelled: "Cancelled",
   };
