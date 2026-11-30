@@ -1,6 +1,6 @@
 -- Stage A website communication layer.
 -- Additive integration with the existing SM request, route, event and outbound infrastructure.
--- This migration is a repository artifact only; it has not been applied to a database.
+-- Applied to the production Supabase project after preflight and operator authorization.
 
 begin;
 
@@ -153,7 +153,7 @@ begin
 end;
 $$;
 revoke all on function public.sm_website_touch_updated_at() from public, anon, authenticated;
-grant execute on function public.sm_website_touch_updated_at() to authenticated, service_role;
+grant execute on function public.sm_website_touch_updated_at() to service_role;
 create trigger website_conversations_touch before update on public.conversations
   for each row execute function public.sm_website_touch_updated_at();
 create trigger website_requests_touch before update on public.website_requests
