@@ -30,7 +30,7 @@ Primary website interface for the Social Media Automation system.
    supabase functions deploy website-outbound-dispatch
    ```
 
-5. Configure Supabase Auth → Site URL and redirect URLs to match the final website origin and `/dashboard.html`.
+5. Enable the Google Auth provider with its OAuth client credentials, then configure Supabase Auth → Site URL and redirect URLs to match the final website origin and `/dashboard.html`. The current UI uses Google OAuth; email/password registration is still marked Coming Soon.
 6. Set `WEBSITE_ALLOWED_ORIGINS` to the exact HTTPS origin(s) once the production host is selected. When empty, the inbound endpoint allows wildcard CORS but still requires a verified Supabase user JWT.
 
 ## Activepieces integration
