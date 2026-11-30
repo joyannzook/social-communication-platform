@@ -77,7 +77,7 @@ serve(async (req) => {
       .eq("route_id", outboundRow.route_id)
       .maybeSingle();
     if (routeError) throw routeError;
-    if (!route || route.origin_channel !== "website" || route.route_status !== "active"
+    if (!route || route.origin_channel !== "website" || !["active", "closed"].includes(route.route_status)
       || route.request_id !== outboundRow.request_id || !route.conversation_id
       || !UUID_RE.test(route.conversation_id) || !UUID_RE.test(route.requester_id)) {
       return json({ error: "website_route_mismatch" }, 409);
