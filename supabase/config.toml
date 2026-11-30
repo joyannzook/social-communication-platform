@@ -1,0 +1,11 @@
+# Supabase local/deployment configuration for website communication functions.
+# Service-to-service endpoints authenticate with their dedicated shared secrets in code.
+# Keep user-facing website-inbound on platform JWT verification.
+[functions.website-inbound]
+verify_jwt = true
+
+[functions.website-inbound-dispatch]
+verify_jwt = false
+
+[functions.website-outbound]
+verify_jwt = false
