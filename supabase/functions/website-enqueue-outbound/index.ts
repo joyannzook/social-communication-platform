@@ -55,12 +55,13 @@ serve(async (req) => {
 
     const { data: handoff, error: handoffError } = await admin
       .from("sm_website_inbound_handoff")
-      .select("handoff_id,request_id,route_id,conversation_id,client_request_id,delivery_status,claimed_by")
+      .select("handoff_id,request_id,route_id,conversation_id,client_request_id,delivery_status,claimed_by,claim_expires_at")
       .eq("handoff_id", handoffId)
       .maybeSingle();
     if (handoffError) throw handoffError;
     if (!handoff) return json({ error: "handoff_not_found" }, 404);
-    if (handoff.delivery_status !== "claimed" || handoff.claimed_by !== worker) {
+    if (handoff.delivery_status !== "claimed" || handoff.claimed_by !== worker
+      || !handoff.claim_expires_at || new Date(handoff.claim_expires_at).getTime() <= Date.now()) {
       return json({ error: "handoff_claim_mismatch" }, 409);
     }
 
@@ -84,7 +85,7 @@ serve(async (req) => {
     if (!route || route.origin_channel !== "website" || route.route_id !== websiteRequest.route_id
       || route.request_id !== handoff.request_id || route.requester_id !== websiteRequest.requester_id.toString()
       || route.conversation_id !== handoff.conversation_id
-      || !["active", "closed"].includes(route.route_status) || !route.reply_destination_ref) {
+      || route.route_status !== "active" || !route.reply_destination_ref) {
       return json({ error: "website_route_mismatch" }, 409);
     }
 
