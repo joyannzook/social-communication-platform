@@ -65,9 +65,12 @@ serve(async (req) => {
     const { data: authData, error: authError } = await userClient.auth.getUser(tokenMatch[1]);
     if (authError || !authData.user) return json({ error: "unauthorized" }, 401, origin);
 
-    const contentLength = Number(req.headers.get("Content-Length") ?? "0");
-    if (contentLength > 16_384) return json({ error: "payload_too_large" }, 413, origin);
-    const body = await req.json().catch(() => null);
+    const rawBody = await req.text();
+    if (new TextEncoder().encode(rawBody).byteLength > 16_384) {
+      return json({ error: "payload_too_large" }, 413, origin);
+    }
+    let body: any = null;
+    try { body = JSON.parse(rawBody); } catch { return json({ error: "invalid_json" }, 400, origin); }
     const conversationId = typeof body?.conversation_id === "string" ? body.conversation_id : "";
     const clientRequestId = typeof body?.client_request_id === "string" ? body.client_request_id : "";
     const messageText = typeof body?.message?.text === "string" ? body.message.text.trim() : "";
