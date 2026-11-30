@@ -12,29 +12,11 @@
   <main class="auth-card" role="main">
     <h1 class="auth-title">Create your account</h1>
     <p class="auth-subtitle">Start communicating with the automation system.</p>
-    <form id="register-form" novalidate>
-      <label class="field">
-        <span>Display name</span>
-        <input type="text" name="display_name" autocomplete="name" required minlength="2" maxlength="80" />
-      </label>
-      <label class="field">
-        <span>Email</span>
-        <input type="email" name="email" autocomplete="email" required />
-      </label>
-      <label class="field">
-        <span>Password</span>
-        <input type="password" name="password" autocomplete="new-password" required minlength="8" />
-      </label>
-      <label class="field">
-        <span>Confirm password</span>
-        <input type="password" name="password_confirm" autocomplete="new-password" required minlength="8" />
-      </label>
-      <div id="register-error" class="form-error" hidden></div>
-      <div id="register-info" class="form-info" hidden></div>
-      <button class="btn btn-primary btn-block" type="submit" id="register-btn">Create account</button>
-    </form>
+    <button class="btn btn-primary btn-block" type="button" id="google-signin-btn">Sign up with Google</button>
+    <div id="register-error" class="form-error" hidden></div>
+    <p class="auth-subtitle" style="margin-top:1.25rem">Email and password registration <strong>Coming Soon</strong>.</p>
     <div class="auth-links">
-      <a href="login.html">Already have an account? Sign in</a>
+      <a href="login.html">Already have an account? Continue with Google</a>
     </div>
   </main>
   <script type="module" src="js/auth.js"></script>
