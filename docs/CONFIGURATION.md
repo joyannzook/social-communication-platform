@@ -15,7 +15,7 @@ Only the publishable/anon key belongs in `js/config.js`. Never expose a service-
 
 Hosted Supabase Edge Functions use the project-provided `SUPABASE_URL` and managed secret-key environment. The code also supports legacy `SUPABASE_SERVICE_ROLE_KEY` as a fallback.
 
-Optional `WEBSITE_ALLOWED_ORIGINS` is a comma-separated exact-origin allowlist. The inbound function currently falls back to `Access-Control-Allow-Origin: *` only when this setting is empty; its request handler still requires a verified user JWT. Once the website host is finalized, set the allowlist to the exact HTTPS origin(s).
+Optional `WEBSITE_ALLOWED_ORIGINS` is a comma-separated exact-origin allowlist. When this setting is empty, the inbound function returns wildcard CORS; the actual POST still requires a verified Supabase user JWT. Once the website host is finalized, set the allowlist to the exact HTTPS origin(s).
 
 The service-to-service functions require a gateway-verified JWT whose role is `service_role`:
 - `website-inbound-dispatch`
@@ -27,7 +27,7 @@ No custom dispatch secret or service-role token is stored in Activepieces flow i
 
 ## Private dispatcher configuration
 
-The only private runtime URL is stored in `public.sm_website_integration_config`, which has RLS enabled and grants only to `service_role`. Its `primary` row contains the Activepieces synchronous inbound webhook URL. Browser roles cannot read or write this table.
+The `public.sm_website_integration_config` table was added for a direct-dispatch variant and remains service_role-only. The current implementation keeps the SM-00C webhook destination inside the private Activepieces flow configuration and does not read or populate that table.
 
 ## Activepieces
 
